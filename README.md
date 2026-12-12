@@ -41,8 +41,9 @@ follows the host. Depth maps and mattes are data and are written unchanged.
 with the results of 1 (*Light*) or 2 (*Strong*) frames on each side, weighted down wherever the
 picture itself changed, so moving edges are kept. The result for a frame depends only on the
 source frames around it, never on render order, so playback, scrubbing and export give the same
-picture. Every frame's model result is cached (512 MB by default), so in-order rendering still runs
-the model once per frame; out-of-order rendering, such as scrubbing, runs it for the neighbours too.
+picture. Every frame's model result is cached (512 MB by default), so in-order rendering, such as an
+export, runs the model once per frame; playback that skips frames, and scrubbing, run it for the
+neighbours too.
 Measured on 48 frames of real footage (a presenter, 540×960):
 
 | | Flicker where the picture is still | Change at moving edges |
@@ -50,10 +51,23 @@ Measured on 48 frames of real footage (a presenter, 540×960):
 | Person Matte edges, Light / Strong | −32% / −43% | −4% / −7% |
 | Depth, Light / Strong | −51% / −63% | small |
 
-Extra time per frame for the matte at that size: about +6 ms (Light) and +10 ms (Strong). Tested
-standalone, including shuffled render order (identical output), and in Natron, where frames are
-rendered in parallel and out of order (within 0.001 of the standalone result). Not tested in
-Resolve yet.
+Extra time per frame for the matte at that size: about +4 ms (Strong) when the neighbours are
+cached. Tested standalone, including shuffled render order (identical output), and in Natron, where
+frames are rendered in parallel and out of order (within 0.001 of the standalone result).
+
+In DaVinci Resolve 20.1 (Person Matte, Strong, 1080p timeline at 25 fps):
+
+| | Speed | Model runs per frame |
+|---|---|---|
+| Export, 25 fps clip | 10.7 frames/s | 0.99 |
+| Export, 59.94 fps clip | 7.6 frames/s | 3.3 |
+| Playback, 59.94 fps clip | 5.9 frames/s (Resolve skips frames) | 2.6 |
+| Playback, smoothing Off | 22.4 frames/s | 1 |
+
+Use smoothing for the final render; turn it off while editing if playback matters. On a clip whose
+frame rate differs from the timeline's, Resolve hands over neighbours one *source* frame apart, so
+smoothing reaches less far in time and cached results cannot be reused (see
+[host notes](docs/host-notes.md)).
 
 ## Performance
 

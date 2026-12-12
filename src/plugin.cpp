@@ -22,6 +22,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -296,7 +297,7 @@ struct FrameInfo {
     double tPre = 0, tInf = 0, tWait = 0, tPost = 0;
 };
 
-bool computeFrame(size_t index, const Image& src, bool linear, int cls, FrameInfo& fi) {
+bool computeFrame(size_t index, OfxImageEffectHandle effect, OfxTime time, const Image& src, bool linear, int cls, FrameInfo& fi) {
     using Clock = std::chrono::steady_clock;
     auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     const EffectManifest& fx = gEffects[index];
@@ -308,26 +309,42 @@ bool computeFrame(size_t index, const Image& src, bool linear, int cls, FrameInf
         sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
     modelInputSize(sized, w, h, fi.mw, fi.mh);
 
-    std::vector<float> tensor, raw;
     auto t0 = Clock::now();
-    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
-    uint64_t key = temporal::hashTensor(tensor, index);
-    for (uint64_t v : {(uint64_t)cls, (uint64_t)fi.mw, (uint64_t)fi.mh, (uint64_t)linear}) key = temporal::mixKey(key, v);
+    uint64_t key = temporal::mixKey(index, (uint64_t)(uintptr_t)effect);
+    for (uint64_t v : {(uint64_t)std::llround(time * 1000), (uint64_t)cls, (uint64_t)fi.mw, (uint64_t)fi.mh, (uint64_t)w, (uint64_t)h,
+                       (uint64_t)linear})
+        key = temporal::mixKey(key, v);
+    std::vector<float> thumb;
+    temporal::thumbnail(rowTop, w, h, thumb);
+    float meanDiff = 0, maxDiff = 0;
+    auto lookup = [&](std::shared_ptr<const temporal::FrameResult> r) {
+        if (!r) return false;
+        if (temporal::sameFrame(r->thumb, thumb, meanDiff, maxDiff)) {
+            fi.result = std::move(r);
+            fi.cached = true;
+            return true;
+        }
+        if (traceOn()) {
+            char buf[200];
+            snprintf(buf, sizeof(buf), "%s t=%.0f: cached result rejected, source changed (thumbnail mean diff %.4f, max %.4f)",
+                     fx.id.c_str(), time, meanDiff, maxDiff);
+            log(buf);
+        }
+        return false;
+    };
+    const bool hit = lookup(gCache.get(key));
     fi.tPre = msSince(t0);
-    if ((fi.result = gCache.get(key))) {
-        fi.cached = true;
-        return true;
-    }
+    if (hit) return true;
+
+    std::vector<float> tensor, raw;
+    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
     std::vector<int64_t> shape;
     std::string err;
     {
         const auto tw = Clock::now();
         std::lock_guard<std::mutex> lock(gOrtMutex);
         fi.tWait = msSince(tw);
-        if ((fi.result = gCache.peek(key))) {  // another render thread computed it while we waited
-            fi.cached = true;
-            return true;
-        }
+        if (lookup(gCache.peek(key))) return true;  // another render thread computed it while we waited
         OnnxModel* m = ensureModel(index, fi.mw, fi.mh);
         if (!m) return false;
         fi.provider = m->provider();
@@ -347,6 +364,7 @@ bool computeFrame(size_t index, const Image& src, bool linear, int cls, FrameInf
         }
         r->planes = std::move(raw);
         temporal::lumaGuide(rowTop, w, h, r->ow, r->oh, r->guide);
+        r->thumb = std::move(thumb);
         fi.tPost = msSince(t2);
         gCache.put(key, r);
         fi.result = std::move(r);
@@ -367,8 +385,30 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
     const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
     if (w < 8 || h < 8) return false;
 
+    static std::atomic<bool> loggedRates{false};
+    if (traceOn() && !loggedRates.exchange(true)) {
+        for (const char* clipName : {kOfxImageEffectSimpleSourceClipName, kOfxImageEffectOutputClipName}) {
+            OfxImageClipHandle clip = nullptr;
+            OfxPropertySetHandle cp = nullptr;
+            double rate = -1, unmapped = -1, range[2] = {-1, -1}, unmappedRange[2] = {-1, -1};
+            if (gFx->clipGetHandle(effect, clipName, &clip, nullptr) == kOfxStatOK && gFx->clipGetPropertySet(clip, &cp) == kOfxStatOK) {
+                gProp->propGetDouble(cp, kOfxImageEffectPropFrameRate, 0, &rate);
+                gProp->propGetDouble(cp, kOfxImageEffectPropUnmappedFrameRate, 0, &unmapped);
+                gProp->propGetDoubleN(cp, kOfxImageEffectPropFrameRange, 2, range);
+                gProp->propGetDoubleN(cp, kOfxImageEffectPropUnmappedFrameRange, 2, unmappedRange);
+            }
+            char buf[300];
+            snprintf(buf, sizeof(buf), "clip %s: frame rate %.3f (unmapped %.3f), frame range %.1f..%.1f (unmapped %.1f..%.1f), render time %.3f",
+                     clipName, rate, unmapped, range[0], range[1], unmappedRange[0], unmappedRange[1], time);
+            log(buf);
+        }
+        OfxPropertySetHandle ep = nullptr;
+        double rate = -1;
+        if (gFx->getPropertySet(effect, &ep) == kOfxStatOK) gProp->propGetDouble(ep, kOfxImageEffectPropFrameRate, 0, &rate);
+        log("effect instance frame rate " + std::to_string(rate));
+    }
     FrameInfo center;
-    if (!computeFrame(index, src, linear, cls, center)) return false;
+    if (!computeFrame(index, effect, time, src, linear, cls, center)) return false;
     auto t3 = Clock::now();
     std::vector<float> blended;
     const std::vector<float>* res = &center.result->planes;
@@ -394,7 +434,7 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
             FrameInfo fi;
             const bool same = img.floatRGBA && img.bounds.x1 == src.bounds.x1 && img.bounds.x2 == src.bounds.x2 &&
                               img.bounds.y1 == src.bounds.y1 && img.bounds.y2 == src.bounds.y2;
-            if (same && computeFrame(index, img, linear, cls, fi)) {
+            if (same && computeFrame(index, effect, time + k, img, linear, cls, fi)) {
                 neighbours.push_back(std::move(fi));
                 offsets.push_back(k);
                 neighboursRun += neighbours.back().cached ? 0 : 1;
@@ -424,7 +464,7 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
         size_t hits = 0, misses = 0, bytes = 0;
         gCache.stats(hits, misses, bytes);
         snprintf(buf, sizeof(buf),
-                 "%s t=%.0f: %dx%d %s%s %s, model %dx%d | wait %.1f ms, pre+hash %.1f ms, inference %.1f ms, post %.1f ms, "
+                 "%s t=%.0f: %dx%d %s%s %s, model %dx%d | wait %.1f ms, lookup+pre %.1f ms, inference %.1f ms, post %.1f ms, "
                  "smoothing %d (%d neighbours, %d run) %.1f ms, out %.1f ms | cache %zu hits %zu misses %.0f MB",
                  fx.id.c_str(), time, w, h, linear ? "linear" : "display", what.c_str(),
                  center.cached ? "cached" : ("via " + center.provider).c_str(), center.mw, center.mh, center.tWait, center.tPre,
