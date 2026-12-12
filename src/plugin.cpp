@@ -1,47 +1,55 @@
-// OnnxFX OpenFX plug-in. One binary, two effects for now:
-//  - OnnxFX Probe (com.onnxfx.probe): runs invert.onnx. A smoke test that the private runtime works in the host.
-//  - OnnxFX Depth (com.onnxfx.depth): Depth Anything V2 Small (Apache-2.0) on the GPU through DirectML.
+// OnnxFX OpenFX plug-in. Every effect comes from a manifest (docs/manifest.md); there is no
+// model-specific code here. Effects are found, in this order, in:
+//   1. <bundle>\Contents\Resources\effects\<name>\manifest.json   (shipped with the plug-in)
+//   2. %APPDATA%\OnnxFX\effects\<name>\manifest.json              (added by the user)
 //
 // Isolation rules (see docs/host-notes.md):
-//  - ONNX Runtime is never touched during the host's plug-in scan (load/describe). It loads on first render.
+//  - ONNX Runtime is never touched during the host's plug-in scan. Manifests are plain JSON and
+//    are read at scan time; the runtime and the models load on first render.
 //  - The runtime is a renamed private copy (onnxfx_ort.dll) loaded by full path, used through the C API only.
 //  - The DirectML device is created from our own renamed DirectML (onnxfx_dml.dll), so a host's
 //    DirectML.dll is never used.
 //  - Every failure falls back (GPU -> CPU -> pass-through) and is logged; the host must never crash.
-// Environment overrides (read on first render):
-//  ONNXFX_EP=cpu|dml (default dml)   ONNXFX_MODEL=fp16|fp32 (default fp16 on GPU, fp32 on CPU)
-//  ONNXFX_SHORT=<model short side, default 518>   ONNXFX_DEVICE=<DXGI adapter index, default: most VRAM>
+// Environment overrides for testing (read on first render):
+//  ONNXFX_EP=cpu|dml (default dml)   ONNXFX_DEVICE=<DXGI adapter index, default: most VRAM>
+//  ONNXFX_SHORT=<override short side for effects that resize by short side>
 
 #include <windows.h>
 
+#include <ShlObj.h>
+
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "depth.h"
 #include "log.h"
+#include "manifest.h"
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
+#include "ofxParam.h"
 #include "ofxProperty.h"
 #include "ort_loader.h"
+#include "processing.h"
+
+#pragma comment(lib, "shell32.lib")
 
 using namespace onnxfx;
 
 namespace {
 
+constexpr size_t kMaxEffects = 64;  // one entry-point trampoline per effect
+const char* const kViewParam = "view";
+
 OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gProp = nullptr;
 const OfxImageEffectSuiteV1* gFx = nullptr;
-
-std::mutex gOrtMutex;  // guards everything below
-bool gRuntimeTried = false, gRuntimeReady = false;
-OrtRuntime gOrt;
-OnnxModel* gInvert = nullptr;  // models are intentionally never deleted at process exit
-OnnxModel* gDepth = nullptr;
-bool gInvertTried = false;
+const OfxParameterSuiteV1* gParam = nullptr;
 
 std::wstring pluginDir() {  // ...\OnnxFX.ofx.bundle\Contents\Win64
     HMODULE self = nullptr;
@@ -65,7 +73,61 @@ std::string hostName() {
     return "?";
 }
 
-// All ensure* functions are called with gOrtMutex held.
+// ---------------------------------------------------------------- effect discovery (scan time)
+
+std::vector<EffectManifest> gEffects;
+std::deque<std::string> gIds;  // stable storage for OfxPlugin::pluginIdentifier
+std::vector<OfxPlugin> gPlugins;
+std::once_flag gDiscoverOnce;
+
+OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs);
+
+template <size_t... I>
+constexpr auto makeEntries(std::index_sequence<I...>) {
+    return std::array<OfxPluginEntryPoint*, sizeof...(I)>{
+        [](const char* a, const void* h, OfxPropertySetHandle i, OfxPropertySetHandle) { return mainEntry(I, a, h, i); }...};
+}
+const auto kEntries = makeEntries(std::make_index_sequence<kMaxEffects>{});
+
+void setHost(OfxHost* host) { gHost = host; }
+
+void discover() {
+    std::vector<std::wstring> roots = {pluginDir() + L"\\..\\Resources\\effects"};
+    wchar_t* appData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) {
+        roots.push_back(std::wstring(appData) + L"\\OnnxFX\\effects");
+        CoTaskMemFree(appData);
+    }
+    DiscoveredEffects found = discoverEffects(roots);
+    for (const std::string& p : found.problems) log("effect skipped: " + p);
+    if (found.effects.size() > kMaxEffects) {
+        log("more than " + std::to_string(kMaxEffects) + " effects found; only the first " + std::to_string(kMaxEffects) + " are loaded");
+        found.effects.resize(kMaxEffects);
+    }
+    gEffects = std::move(found.effects);
+    for (size_t i = 0; i < gEffects.size(); ++i) {
+        gIds.push_back("com.onnxfx." + gEffects[i].id);
+        gPlugins.push_back({kOfxImageEffectPluginApi, 1, gIds.back().c_str(), 0, 3, setHost, kEntries[i]});
+        log("effect found: " + gEffects[i].id + " (\"" + gEffects[i].label + "\") in " + narrow(gEffects[i].folder));
+    }
+}
+
+// ---------------------------------------------------------------- runtime and models (first render)
+
+std::mutex gOrtMutex;  // guards everything in this section
+bool gRuntimeTried = false, gRuntimeReady = false;
+OrtRuntime gOrt;
+DmlDevice gDml;
+bool gDmlTried = false;
+
+struct EffectState {
+    OnnxModel* model = nullptr;  // intentionally never deleted at process exit
+    int mw = 0, mh = 0;
+    bool gpuFailed = false, failed = false;
+    int frames = 0;
+};
+std::vector<EffectState> gStates;
+
 bool ensureRuntime() {
     if (gRuntimeTried) return gRuntimeReady;
     gRuntimeTried = true;
@@ -82,82 +144,65 @@ bool ensureRuntime() {
     return true;
 }
 
-OnnxModel* ensureInvert() {
-    if (gInvertTried) return gInvert;
-    gInvertTried = true;
-    if (!ensureRuntime()) return nullptr;
-    auto* m = new OnnxModel();
+// One DirectML device per process, created from our renamed copy (see createDmlDevice).
+bool ensureDml() {
+    if (gDmlTried) return gDml.dmlDevice != nullptr;
+    gDmlTried = true;
+    log("adapters: " + describeAdapters());
+    log("before device, " + describeModule(L"DirectML.dll"));
     std::string err;
-    if (!m->open(gOrt, pluginDir() + L"\\..\\Resources\\invert.onnx", err)) {
-        log("INVERT MODEL OPEN FAILED: " + err);
-        return nullptr;
-    }
-    return gInvert = m;
+    const int adapter = std::stoi(env("ONNXFX_DEVICE", std::to_string(bestAdapterIndex()).c_str()));
+    if (createDmlDevice(pluginDir() + L"\\onnxfx_dml.dll", adapter, gDml, err)) log(gDml.description);
+    else log("OWN DIRECTML DEVICE FAILED: " + err);
+    return gDml.dmlDevice != nullptr;
 }
 
-// One depth session per model input size: fixed shapes make DirectML ~4-5x faster
-// (measured: 240 -> 60 ms per 1080p frame on an RTX 3060 Ti). Rebuilt only if the frame size changes.
-int gDepthMW = 0, gDepthMH = 0;
-bool gDmlFailed = false, gDepthFailed = false;
+// A session per effect, built for the exact input size: fixed shapes make DirectML several times
+// faster (depth model: ~240 -> ~60 ms per 1080p frame). Rebuilt only when the size changes.
+OnnxModel* ensureModel(size_t index, int mw, int mh) {
+    const EffectManifest& fx = gEffects[index];
+    EffectState& st = gStates[index];
+    if (st.model && st.mw == mw && st.mh == mh) return st.model;
+    if (st.failed || !ensureRuntime()) return nullptr;
+    delete st.model;
+    st.model = nullptr;
 
-OnnxModel* ensureDepth(int mw, int mh) {
-    if (gDepth && gDepthMW == mw && gDepthMH == mh) return gDepth;
-    if (gDepthFailed || !ensureRuntime()) return nullptr;
-    delete gDepth;
-    gDepth = nullptr;
-    const std::wstring dir = pluginDir();
-    auto modelPath = [&](const std::string& prec) {
-        return dir + L"\\..\\Resources\\depth_v2_small_" + std::wstring(prec.begin(), prec.end()) + L".onnx";
-    };
     OpenOptions opt;
-    opt.fixedDims = {{"batch_size", 1}, {"height", mh}, {"width", mw}};
+    if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
+    const std::string size = std::to_string(mw) + "x" + std::to_string(mh);
     std::string err;
-    if (env("ONNXFX_EP", "dml") == "dml" && !gDmlFailed) {
-        // One DirectML device per process, created from our renamed copy (see createDmlDevice).
-        static DmlDevice dev;
-        static bool devTried = false;
-        if (!devTried) {
-            devTried = true;
-            log("adapters: " + describeAdapters());
-            log("before device, " + describeModule(L"DirectML.dll"));
-            std::string devErr;
-            const int adapter = std::stoi(env("ONNXFX_DEVICE", std::to_string(bestAdapterIndex()).c_str()));
-            if (createDmlDevice(dir + L"\\onnxfx_dml.dll", adapter, dev, devErr)) log(dev.description);
-            else log("OWN DIRECTML DEVICE FAILED: " + devErr);
-        }
+    if (env("ONNXFX_EP", "dml") == "dml" && !st.gpuFailed && ensureDml()) {
         opt.directML = true;
-        opt.dmlDevice = dev.dmlDevice;
-        opt.dmlQueue = dev.queue;
-        if (!dev.dmlDevice) {  // fallback: ORT creates the device (may bind a host's DirectML.dll)
-            opt.deviceId = std::stoi(env("ONNXFX_DEVICE", std::to_string(bestAdapterIndex()).c_str()));
-        }
-        const std::string prec = env("ONNXFX_MODEL", "fp16");
+        opt.dmlDevice = gDml.dmlDevice;
+        opt.dmlQueue = gDml.queue;
         auto* m = new OnnxModel();
         const auto t0 = std::chrono::steady_clock::now();
-        if (m->open(gOrt, modelPath(prec), opt, err)) {
-            log("depth model " + prec + " " + std::to_string(mw) + "x" + std::to_string(mh) + " opened on " + m->provider() +
-                " in " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) +
-                " ms; " + describeModule(L"DirectML.dll"));
-            gDepthMW = mw, gDepthMH = mh;
-            return gDepth = m;
+        if (m->open(gOrt, fx.modelGpu, opt, err)) {
+            log(fx.id + ": " + narrow(fx.modelGpu.substr(fx.modelGpu.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
+                m->provider() + " in " +
+                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
+            st.model = m, st.mw = mw, st.mh = mh;
+            return m;
         }
-        log("DIRECTML OPEN FAILED (falling back to CPU): " + err);
-        gDmlFailed = true;
+        log(fx.id + ": GPU OPEN FAILED (falling back to CPU): " + err);
+        st.gpuFailed = true;
         delete m;
     }
     opt.directML = false;
-    const std::string prec = env("ONNXFX_MODEL", "fp32");
+    opt.dmlDevice = opt.dmlQueue = nullptr;
     auto* m = new OnnxModel();
-    if (!m->open(gOrt, modelPath(prec), opt, err)) {
-        log("DEPTH MODEL OPEN FAILED: " + err);
-        gDepthFailed = true;
+    if (!m->open(gOrt, fx.modelCpu, opt, err)) {
+        log(fx.id + ": MODEL OPEN FAILED, passing frames through: " + err);
+        st.failed = true;
         delete m;
         return nullptr;
     }
-    log("depth model " + prec + " " + std::to_string(mw) + "x" + std::to_string(mh) + " opened on CPU");
-    gDepthMW = mw, gDepthMH = mh;
-    return gDepth = m;
+    log(fx.id + ": " + narrow(fx.modelCpu.substr(fx.modelCpu.find_last_of(L"\\") + 1)) + " " + size + " opened on CPU");
+    st.model = m, st.mw = mw, st.mh = mh;
+    return m;
 }
+
+// ---------------------------------------------------------------- images
 
 struct Image {
     OfxPropertySetHandle handle = nullptr;
@@ -193,91 +238,86 @@ void copyWindow(const Image& src, const Image& dst, const OfxRectI& w) {
         for (int x = w.x1; x < w.x2; ++x) std::copy_n(pixel(src, x, y), 4, pixel(dst, x, y));
 }
 
-enum class Kind { Probe, Depth };
-
-// Probe: runs invert.onnx on the render window.
-bool renderProbe(const Image& src, const Image& dst, const OfxRectI& win) {
-    const int w = win.x2 - win.x1, h = win.y2 - win.y1;
-    const size_t plane = (size_t)w * h;
-    std::vector<float> in(plane * 3), out;
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            const float* p = pixel(src, win.x1 + x, win.y1 + y);
-            const size_t i = (size_t)y * w + x;
-            in[i] = p[0], in[plane + i] = p[1], in[2 * plane + i] = p[2];
-        }
-    std::string err;
-    {
-        std::lock_guard<std::mutex> lock(gOrtMutex);
-        OnnxModel* m = ensureInvert();
-        if (!m || !m->run(in, 3, h, w, out, err)) {
-            if (!err.empty()) log("PROBE RUN FAILED: " + err);
-            return false;
-        }
-    }
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            float* d = pixel(dst, win.x1 + x, win.y1 + y);
-            const size_t i = (size_t)y * w + x;
-            d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i];
-            d[3] = pixel(src, win.x1 + x, win.y1 + y)[3];
-        }
-    return true;
+int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& fx) {
+    int v = fx.defaultView == EffectManifest::View::Alpha ? 1 : 0;
+    OfxParamSetHandle ps = nullptr;
+    OfxParamHandle ph = nullptr;
+    if (fx.outChannels == 1 && gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK &&
+        gParam->paramGetHandle(ps, kViewParam, &ph, nullptr) == kOfxStatOK)
+        gParam->paramGetValueAtTime(ph, time, &v);
+    return v;
 }
 
-// Depth: whole source frame -> depth map (grey, near = white), written into the render window.
-bool renderDepth(const Image& src, const Image& dst, const OfxRectI& win) {
+// Whole source frame -> model -> result written into the render window.
+bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view) {
     using Clock = std::chrono::steady_clock;
     auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const EffectManifest& fx = gEffects[index];
     const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
-    if (w < 14 || h < 14) return false;
-    // OFX rows are bottom-up; the model wants top-down.
+    if (w < 8 || h < 8) return false;
+    // OFX rows are bottom-up; models want top-down.
     auto rowTop = [&](int yTop) { return (const float*)pixel(src, src.bounds.x1, src.bounds.y2 - 1 - yTop); };
 
     std::vector<float> tensor, raw, out;
-    std::vector<int64_t> outShape;
-    std::string err;
+    std::vector<int64_t> shape;
+    std::string err, provider;
     double tPre = 0, tInf = 0;
-    std::string provider;
+    int mw = 0, mh = 0, frame = 0;
     {
         std::lock_guard<std::mutex> lock(gOrtMutex);
-        static const int shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 140, 1022);
-        int mw, mh;
-        depth::modelSize(w, h, shortSide, mw, mh);
-        OnnxModel* m = ensureDepth(mw, mh);
+        EffectManifest sized = fx;
+        if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
+            sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
+        modelInputSize(sized, w, h, mw, mh);
+        OnnxModel* m = ensureModel(index, mw, mh);
         if (!m) return false;
         provider = m->provider();
         auto t0 = Clock::now();
-        depth::preprocess(rowTop, w, h, mw, mh, tensor);
+        processing::toTensor(rowTop, w, h, mw, mh, fx, tensor);
         tPre = msSince(t0);
         auto t1 = Clock::now();
-        if (!m->runRaw(tensor.data(), {1, 3, mh, mw}, raw, outShape, err)) {
-            log("DEPTH RUN FAILED: " + err);
+        if (!m->runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) {
+            log(fx.id + ": RUN FAILED: " + err);
             return false;
         }
         tInf = msSince(t1);
+        frame = ++gStates[index].frames;
     }
     auto t2 = Clock::now();
-    depth::postprocess(raw, (int)outShape[2], (int)outShape[1], w, h, out);
+    if (!processing::fromTensor(raw, shape, fx, w, h, out, err)) {
+        log(fx.id + ": OUTPUT MISMATCH: " + err);
+        return false;
+    }
+    const size_t plane = (size_t)w * h;
     for (int y = win.y1; y < win.y2; ++y) {
-        const float* row = &out[(size_t)(src.bounds.y2 - 1 - y) * w];
+        const size_t row = (size_t)(src.bounds.y2 - 1 - y) * w;
         for (int x = win.x1; x < win.x2; ++x) {
+            const size_t i = row + (x - src.bounds.x1);
+            const float* s = pixel(src, x, y);
             float* d = pixel(dst, x, y);
-            d[0] = d[1] = d[2] = row[x - src.bounds.x1];
-            d[3] = 1.0f;
+            if (fx.outChannels == 3) {
+                d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
+            } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
+                const float a = out[i];
+                d[0] = s[0] * a, d[1] = s[1] * a, d[2] = s[2] * a, d[3] = s[3] * a;
+            } else {
+                d[0] = d[1] = d[2] = out[i];
+                d[3] = 1.0f;
+            }
         }
     }
-    static int frames = 0;
-    if (++frames <= 10 || frames % 100 == 0) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "depth frame %d: %dx%d via %s, model %lldx%lld | pre %.1f ms, inference %.1f ms, post %.1f ms",
-                 frames, w, h, provider.c_str(), outShape[2], outShape[1], tPre, tInf, msSince(t2));
+    if (frame <= 10 || frame % 100 == 0) {
+        char buf[320];
+        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
+                 fx.id.c_str(), frame, w, h, provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
         log(buf);
     }
     return true;
 }
 
-OfxStatus render(Kind kind, OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
+// ---------------------------------------------------------------- OpenFX actions
+
+OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
     OfxTime time = 0;
     OfxRectI win{};
     gProp->propGetDouble(inArgs, kOfxPropTime, 0, &time);
@@ -292,21 +332,21 @@ OfxStatus render(Kind kind, OfxImageEffectHandle effect, OfxPropertySetHandle in
     } else {
         win.x1 = std::max(win.x1, src.bounds.x1), win.x2 = std::min(win.x2, src.bounds.x2);
         win.y1 = std::max(win.y1, src.bounds.y1), win.y2 = std::min(win.y2, src.bounds.y2);
-        if (win.x2 > win.x1 && win.y2 > win.y1) {
-            const bool done = kind == Kind::Probe ? renderProbe(src, dst, win) : renderDepth(src, dst, win);
-            if (!done) copyWindow(src, dst, win);  // pass-through on any failure
-        }
+        if (win.x2 > win.x1 && win.y2 > win.y1 && !renderEffect(index, src, dst, win, viewParam(effect, time, gEffects[index])))
+            copyWindow(src, dst, win);  // pass-through on any failure
     }
     if (src.handle) gFx->clipReleaseImage(src.handle);
     if (dst.handle) gFx->clipReleaseImage(dst.handle);
     return status;
 }
 
-OfxStatus describe(Kind kind, OfxImageEffectHandle effect) {
+OfxStatus describe(size_t index, OfxImageEffectHandle effect) {
+    const EffectManifest& fx = gEffects[index];
     OfxPropertySetHandle props = nullptr;
     gFx->getPropertySet(effect, &props);
-    gProp->propSetString(props, kOfxPropLabel, 0, kind == Kind::Probe ? "OnnxFX Probe" : "OnnxFX Depth");
-    gProp->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "OnnxFX");
+    gProp->propSetString(props, kOfxPropLabel, 0, fx.label.c_str());
+    gProp->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, fx.group.c_str());
+    if (!fx.description.empty()) gProp->propSetString(props, kOfxPropPluginDescription, 0, fx.description.c_str());
     gProp->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
     gProp->propSetString(props, kOfxImageEffectPropSupportedContexts, 1, kOfxImageEffectContextGeneral);
     gProp->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
@@ -316,37 +356,54 @@ OfxStatus describe(Kind kind, OfxImageEffectHandle effect) {
     return kOfxStatOK;
 }
 
-OfxStatus describeInContext(OfxImageEffectHandle effect) {
+OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
     OfxPropertySetHandle props = nullptr;
     for (const char* name : {kOfxImageEffectSimpleSourceClipName, kOfxImageEffectOutputClipName}) {
         gFx->clipDefine(effect, name, &props);
         gProp->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gProp->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
     }
+    const EffectManifest& fx = gEffects[index];
+    OfxParamSetHandle params = nullptr;
+    if (fx.outChannels == 1 && gParam && gFx->getParamSet(effect, &params) == kOfxStatOK &&
+        gParam->paramDefine(params, kOfxParamTypeChoice, kViewParam, &props) == kOfxStatOK) {
+        gProp->propSetString(props, kOfxPropLabel, 0, "Output");
+        gProp->propSetString(props, kOfxParamPropHint, 0, "Grey: the model's result as a grey image. Cut-out: the source, with the result as its alpha.");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 0, "Grey");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 1, "Cut-out (alpha)");
+        gProp->propSetInt(props, kOfxParamPropDefault, 0, fx.defaultView == EffectManifest::View::Alpha ? 1 : 0);
+        gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    }
     return kOfxStatOK;
 }
 
-OfxStatus dispatch(Kind kind, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
+OfxStatus dispatch(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
     auto effect = (OfxImageEffectHandle)handle;
     if (!strcmp(action, kOfxActionLoad)) {
         if (!gHost) return kOfxStatErrMissingHostFeature;
         gProp = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gFx = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
+        gParam = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+        {
+            std::lock_guard<std::mutex> lock(gOrtMutex);
+            if (gStates.size() != gEffects.size()) gStates.resize(gEffects.size());
+        }
         return (gProp && gFx) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
-    if (!strcmp(action, kOfxActionDescribe)) return describe(kind, effect);
-    if (!strcmp(action, kOfxImageEffectActionDescribeInContext)) return describeInContext(effect);
-    if (!strcmp(action, kOfxImageEffectActionRender)) return render(kind, effect, inArgs);
+    if (!strcmp(action, kOfxActionDescribe)) return describe(index, effect);
+    if (!strcmp(action, kOfxImageEffectActionDescribeInContext)) return describeInContext(index, effect);
+    if (!strcmp(action, kOfxImageEffectActionRender)) return render(index, effect, inArgs);
     // Resolve treats kOfxStatReplyDefault from CreateInstance as "plug-in not available".
     if (!strcmp(action, kOfxActionCreateInstance) || !strcmp(action, kOfxActionDestroyInstance)) return kOfxStatOK;
     return kOfxStatReplyDefault;
 }
 
-OfxStatus mainEntry(Kind kind, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
+OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
+    if (index >= gEffects.size()) return kOfxStatErrFatal;
     try {
-        OfxStatus st = dispatch(kind, action, handle, inArgs);
+        OfxStatus st = dispatch(index, action, handle, inArgs);
         if (!strcmp(action, kOfxActionDescribe))
-            log(std::string(kind == Kind::Probe ? "probe" : "depth") + " describe: host=\"" + hostName() + "\" -> " + std::to_string(st));
+            log(gEffects[index].id + " describe: host=\"" + hostName() + "\" -> " + std::to_string(st));
         return st;
     } catch (const std::exception& e) {
         log(std::string("EXCEPTION in ") + action + ": " + e.what());
@@ -357,16 +414,18 @@ OfxStatus mainEntry(Kind kind, const char* action, const void* handle, OfxProper
     }
 }
 
-OfxStatus probeEntry(const char* a, const void* h, OfxPropertySetHandle i, OfxPropertySetHandle) { return mainEntry(Kind::Probe, a, h, i); }
-OfxStatus depthEntry(const char* a, const void* h, OfxPropertySetHandle i, OfxPropertySetHandle) { return mainEntry(Kind::Depth, a, h, i); }
-void setHost(OfxHost* host) { gHost = host; }
-
-OfxPlugin gPlugins[] = {
-    {kOfxImageEffectPluginApi, 1, "com.onnxfx.probe", 0, 2, setHost, probeEntry},
-    {kOfxImageEffectPluginApi, 1, "com.onnxfx.depth", 0, 1, setHost, depthEntry},
-};
-
 }  // namespace
 
-OfxExport int OfxGetNumberOfPlugins(void) { return 2; }
-OfxExport OfxPlugin* OfxGetPlugin(int nth) { return (nth >= 0 && nth < 2) ? &gPlugins[nth] : nullptr; }
+OfxExport int OfxGetNumberOfPlugins(void) {
+    try {
+        std::call_once(gDiscoverOnce, discover);
+    } catch (...) {
+        log("effect discovery failed");
+    }
+    return (int)gPlugins.size();
+}
+
+OfxExport OfxPlugin* OfxGetPlugin(int nth) {
+    OfxGetNumberOfPlugins();
+    return (nth >= 0 && nth < (int)gPlugins.size()) ? &gPlugins[nth] : nullptr;
+}

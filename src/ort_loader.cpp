@@ -185,7 +185,7 @@ bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const 
     provider_ = "CPU";
     bool ok = true;
     for (const auto& [name, value] : opt.fixedDims)
-        ok = ok && check(api_->AddFreeDimensionOverrideByName(opts, name.c_str(), value), err);
+        if (!name.empty()) ok = ok && check(api_->AddFreeDimensionOverrideByName(opts, name.c_str(), value), err);
     if (opt.directML) {
         // DirectML EP requirements: no memory pattern, sequential execution.
         const void* p = nullptr;

@@ -1,4 +1,4 @@
-"""Generate models/invert.onnx: output = 1 - input, float NCHW [1, 3, H, W] with dynamic H/W.
+"""Generate effects/probe/invert.onnx: output = 1 - input, float NCHW [1, 3, H, W] with dynamic H/W.
 
 Deterministic, tiny, and visually obvious in a host (colours invert).
 IR 8 / opset 13 so any ONNX Runtime from 1.10 up can load it.
@@ -8,7 +8,7 @@ import pathlib
 import onnx
 from onnx import TensorProto, helper
 
-out_path = pathlib.Path(__file__).resolve().parent.parent / "models" / "invert.onnx"
+out_path = pathlib.Path(__file__).resolve().parent.parent / "effects" / "probe" / "invert.onnx"
 out_path.parent.mkdir(exist_ok=True)
 
 inp = helper.make_tensor_value_info("input", TensorProto.FLOAT, [1, 3, "H", "W"])

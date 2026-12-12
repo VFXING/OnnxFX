@@ -1,0 +1,217 @@
+#include "manifest.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+#include "json.h"
+#include "log.h"
+
+namespace onnxfx {
+
+namespace {
+
+std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+bool fileExists(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Small helpers that fill err with the field name when something is missing or wrong.
+const json::Value* need(const json::Value& obj, const char* key, std::string& err) {
+    const json::Value* v = obj.find(key);
+    if (!v) err = std::string("missing \"") + key + "\"";
+    return v;
+}
+bool getString(const json::Value& obj, const char* key, std::string& out, std::string& err, bool required) {
+    const json::Value* v = obj.find(key);
+    if (!v) {
+        if (required) err = std::string("missing \"") + key + "\"";
+        return !required;
+    }
+    if (!v->isString()) { err = std::string("\"") + key + "\" must be a string"; return false; }
+    out = v->s;
+    return true;
+}
+bool getInt(const json::Value& obj, const char* key, int& out, int lo, int hi, std::string& err) {
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isNumber() || v->n != std::floor(v->n) || v->n < lo || v->n > hi) {
+        err = std::string("\"") + key + "\" must be a whole number from " + std::to_string(lo) + " to " + std::to_string(hi);
+        return false;
+    }
+    out = (int)v->n;
+    return true;
+}
+bool getVec3(const json::Value& obj, const char* key, std::array<float, 3>& out, std::string& err) {
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isArray() || v->a.size() != 3 || !std::all_of(v->a.begin(), v->a.end(), [](auto& e) { return e.isNumber(); })) {
+        err = std::string("\"") + key + "\" must be an array of 3 numbers";
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) out[i] = (float)v->a[i].n;
+    return true;
+}
+
+bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err) {
+    if (!root.isObject()) { err = "the file must contain a JSON object"; return false; }
+    if (!getString(root, "id", m.id, err, true)) return false;
+    if (m.id.empty() || m.id.size() > 48 ||
+        !std::all_of(m.id.begin(), m.id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; })) {
+        err = "\"id\" must be 1-48 characters of a-z, 0-9, _ or -";
+        return false;
+    }
+    if (!getString(root, "label", m.label, err, true) || !getString(root, "group", m.group, err, false) ||
+        !getString(root, "description", m.description, err, false) || !getString(root, "license", m.license, err, false) ||
+        !getString(root, "source", m.source, err, false))
+        return false;
+
+    // model
+    const json::Value* model = need(root, "model", err);
+    if (!model) return false;
+    std::string gpu, cpu;
+    if (model->isString()) gpu = model->s;
+    else if (model->isObject()) {
+        if (!getString(*model, "gpu", gpu, err, true) || !getString(*model, "cpu", cpu, err, false)) return false;
+    } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
+    for (const std::string* f : {&gpu, &cpu}) {
+        if (f->find("..") != std::string::npos || f->find(':') != std::string::npos || (!f->empty() && (f->front() == '/' || f->front() == '\\'))) {
+            err = "model file names must be inside the effect folder: \"" + *f + "\"";
+            return false;
+        }
+    }
+    m.modelGpu = m.folder + L"\\" + widen(gpu);
+    m.modelCpu = cpu.empty() ? m.modelGpu : m.folder + L"\\" + widen(cpu);
+    for (const std::wstring* p : {&m.modelGpu, &m.modelCpu})
+        if (!fileExists(*p)) { err = "model file not found: " + narrow(*p); return false; }
+
+    // input
+    const json::Value* input = need(root, "input", err);
+    if (!input) return false;
+    if (!input->isObject()) { err = "\"input\" must be an object"; return false; }
+    const json::Value* resize = need(*input, "resize", err);
+    if (!resize) return false;
+    if (!resize->isObject()) { err = "\"input.resize\" must be an object"; return false; }
+    if (resize->find("short_side")) {
+        m.resize = EffectManifest::Resize::ShortSide;
+        if (!getInt(*resize, "short_side", m.shortSide, 32, 4096, err)) return false;
+    } else if (resize->find("width") || resize->find("height")) {
+        m.resize = EffectManifest::Resize::Fixed;
+        if (!resize->find("width") || !resize->find("height")) { err = "\"input.resize\" needs both width and height"; return false; }
+        if (!getInt(*resize, "width", m.fixedW, 8, 8192, err) || !getInt(*resize, "height", m.fixedH, 8, 8192, err)) return false;
+    } else if (const json::Value* nat = resize->find("native"); nat && nat->isBool() && nat->b) {
+        m.resize = EffectManifest::Resize::Native;
+    } else {
+        err = "\"input.resize\" needs short_side, width + height, or \"native\": true";
+        return false;
+    }
+    if (!getInt(*resize, "multiple_of", m.multipleOf, 1, 256, err)) return false;
+    if (!getVec3(*input, "mean", m.mean, err) || !getVec3(*input, "std", m.stdev, err)) return false;
+    if (std::any_of(m.stdev.begin(), m.stdev.end(), [](float s) { return s == 0.0f; })) { err = "\"input.std\" values must not be 0"; return false; }
+    if (const json::Value* dims = input->find("dims")) {
+        if (dims->type == json::Value::Type::Null) m.pinDims = false;
+        else if (!dims->isObject() || !getString(*dims, "batch", m.dimBatch, err, false) ||
+                 !getString(*dims, "height", m.dimHeight, err, false) || !getString(*dims, "width", m.dimWidth, err, false)) {
+            if (err.empty()) err = "\"input.dims\" must be an object or null";
+            return false;
+        }
+    }
+
+    // output
+    const json::Value* output = need(root, "output", err);
+    if (!output) return false;
+    if (!output->isObject()) { err = "\"output\" must be an object"; return false; }
+    if (!getInt(*output, "channels", m.outChannels, 1, 3, err)) return false;
+    if (m.outChannels == 2) { err = "\"output.channels\" must be 1 or 3"; return false; }
+    std::string norm = "none", view = "grey";
+    if (!getString(*output, "normalize", norm, err, false) || !getString(*output, "view", view, err, false)) return false;
+    if (norm == "minmax") m.normalize = EffectManifest::Normalize::MinMax;
+    else if (norm == "clamp") m.normalize = EffectManifest::Normalize::Clamp;
+    else if (norm == "none") m.normalize = EffectManifest::Normalize::None;
+    else { err = "\"output.normalize\" must be minmax, clamp or none"; return false; }
+    if (view == "grey") m.defaultView = EffectManifest::View::Grey;
+    else if (view == "alpha") m.defaultView = EffectManifest::View::Alpha;
+    else { err = "\"output.view\" must be grey or alpha"; return false; }
+    return true;
+}
+
+}  // namespace
+
+bool loadManifest(const std::wstring& folder, EffectManifest& out, std::string& err) {
+    std::ifstream f(folder + L"\\manifest.json", std::ios::binary);
+    if (!f) { err = "cannot open manifest.json"; return false; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string text = ss.str();
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
+        text.erase(0, 3);  // UTF-8 byte order mark
+    EffectManifest m;
+    m.folder = folder;
+    try {
+        if (!parseManifest(json::parse(text), m, err)) return false;
+    } catch (const std::exception& e) {
+        err = e.what();
+        return false;
+    }
+    out = std::move(m);
+    return true;
+}
+
+DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots) {
+    DiscoveredEffects result;
+    std::set<std::string> seen;
+    for (const std::wstring& root : roots) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        std::vector<std::wstring> folders;
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L".."))
+                folders.push_back(root + L"\\" + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        std::sort(folders.begin(), folders.end());  // stable order across runs
+        for (const std::wstring& folder : folders) {
+            if (!fileExists(folder + L"\\manifest.json")) continue;
+            EffectManifest m;
+            std::string err;
+            if (!loadManifest(folder, m, err)) {
+                result.problems.push_back(narrow(folder) + ": " + err);
+                continue;
+            }
+            if (!seen.insert(m.id).second) {
+                result.problems.push_back(narrow(folder) + ": id \"" + m.id + "\" is already used by another effect; skipped");
+                continue;
+            }
+            result.effects.push_back(std::move(m));
+        }
+    }
+    return result;
+}
+
+void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh) {
+    const int k = m.multipleOf;
+    auto round = [k](double v) { return std::max(k, (int)std::lround(v / k) * k); };
+    switch (m.resize) {
+        case EffectManifest::Resize::Fixed: mw = m.fixedW, mh = m.fixedH; break;
+        case EffectManifest::Resize::Native: mw = round(w), mh = round(h); break;
+        case EffectManifest::Resize::ShortSide:
+            if (h <= w) mh = round(m.shortSide), mw = round((double)m.shortSide * w / h);
+            else mw = round(m.shortSide), mh = round((double)m.shortSide * h / w);
+            break;
+    }
+}
+
+}  // namespace onnxfx

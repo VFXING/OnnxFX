@@ -1,6 +1,6 @@
 """Builds docs/images/hero.jpg: a source image next to its OnnxFX depth map.
 
-The depth map is produced by bench_depth.exe, i.e. the same runtime path, pre- and post-processing
+The depth map is produced by bench_effect.exe, i.e. the same runtime path, pre- and post-processing
 as the plug-in, not by a Python re-implementation.
 
   python tools/make_hero.py <source image> [out.jpg or out.png]
@@ -24,11 +24,11 @@ w, h = src.size
 with tempfile.TemporaryDirectory() as tmp:
     rgba = np.concatenate([np.asarray(src, np.float32) / 255, np.ones((h, w, 1), np.float32)], axis=2)
     rgba.tofile(os.path.join(tmp, "in.f32"))
-    subprocess.run([os.path.join(root, "build", "Release", "bench_depth.exe"),
+    subprocess.run([os.path.join(root, "build", "Release", "bench_effect.exe"),
                     "--dir", os.path.join(bundle, "Win64"),
-                    "--model", os.path.join(bundle, "Resources", "depth_v2_small_fp16.onnx"),
+                    "--effect", os.path.join(bundle, "Resources", "effects", "depth"),
                     "--ep", "dml", "--image", os.path.join(tmp, "in.f32"), "--w", str(w), "--h", str(h),
-                    "--static", "1", "--iters", "1", "--out", os.path.join(tmp, "depth.f32")], check=True)
+                    "--iters", "1", "--out", os.path.join(tmp, "depth.f32")], check=True)
     depth = np.fromfile(os.path.join(tmp, "depth.f32"), np.float32).reshape(h, w)
 depth_img = Image.fromarray((np.clip(depth, 0, 1) * 255).astype(np.uint8)).convert("RGB")
 

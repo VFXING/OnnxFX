@@ -1,0 +1,12 @@
+{
+  "id": "probe",
+  "label": "OnnxFX Probe",
+  "description": "Test effect: inverts the colours with a tiny generated model. Shows that the runtime works in this host.",
+  "license": "Apache-2.0",
+  "model": "invert.onnx",
+  "input": {
+    "resize": { "native": true },
+    "dims": { "batch": "", "height": "H", "width": "W" }
+  },
+  "output": { "channels": 3, "normalize": "none" }
+}

@@ -1,0 +1,75 @@
+# Effect manifests
+
+Each OnnxFX effect is a folder with a `manifest.json` and the model file(s) it names. The plug-in
+reads every manifest when the host scans plug-ins, and each valid one becomes its own effect. There
+is no model-specific code in the plug-in.
+
+## Where effects are found
+
+1. `OnnxFX.ofx.bundle\Contents\Resources\effects\<folder>\`, the effects shipped with the plug-in.
+2. `%APPDATA%\OnnxFX\effects\<folder>\`, your own effects.
+
+If two manifests use the same `id`, the first one found wins and the other is skipped. Every
+skipped folder is listed, with the reason, in `%TEMP%\OnnxFX\onnxfx.log`.
+
+> Hosts cache their plug-in list. DaVinci Resolve 20.1 rescans when the plug-in binary changes;
+> whether it notices a new folder in `%APPDATA%` without that is **not tested yet**.
+
+## Example
+
+The person matte that ships with OnnxFX ([effects/matte/manifest.json](../effects/matte/manifest.json)):
+
+```json
+{
+  "id": "matte",
+  "label": "OnnxFX Person Matte",
+  "description": "Separates people from the background (MODNet portrait matting).",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/Xenova/modnet",
+  "model": { "gpu": "modnet_fp16.onnx", "cpu": "modnet_fp32.onnx" },
+  "input": {
+    "resize": { "short_side": 512, "multiple_of": 32 },
+    "mean": [0.5, 0.5, 0.5],
+    "std": [0.5, 0.5, 0.5]
+  },
+  "output": { "channels": 1, "normalize": "clamp", "view": "alpha" }
+}
+```
+
+## Fields
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | 1–48 characters of `a-z`, `0-9`, `_`, `-`. The OpenFX plug-in id becomes `com.onnxfx.<id>`. Don't change it once projects use the effect. |
+| `label` | yes | Name shown in the host's effect list. |
+| `group` | no | Folder in the host's effect list. Default `OnnxFX`. |
+| `description`, `license`, `source` | no | Shown to people; not used by the plug-in. Please fill them in. |
+| `model` | yes | A file name, or `{ "gpu": "...", "cpu": "..." }` to use, say, fp16 on the GPU and fp32 on the CPU. Files must be inside the effect folder. |
+| `input.resize` | yes | One of `{ "short_side": N }`, `{ "width": W, "height": H }` or `{ "native": true }` (the frame's own size). Add `"multiple_of": K` if the model needs sides divisible by K. |
+| `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`, pixels in 0..1. Default `[0,0,0]` and `[1,1,1]`. |
+| `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
+| `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |
+| `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1) or `none`. Default `none`. |
+| `output.view` | no | For 1-channel effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |
+
+## What a model must look like
+
+- One input: float32, shape `[batch, 3, height, width]`, RGB.
+- One output (the first is used): float32, shape ending in `[height, width]` for 1 channel or
+  `[3, height, width]` for RGB. The output may be smaller than the input; it is resized to the frame.
+- Opset supported by ONNX Runtime 1.24, and by DirectML for the GPU path. If the GPU session fails,
+  the effect falls back to the CPU and logs why.
+
+Check a new effect before opening a host:
+
+```powershell
+.\build\Release\manifest_test.exe "$env:APPDATA\OnnxFX\effects"
+.\build\Release\bench_effect.exe --dir build\bundle\OnnxFX.ofx.bundle\Contents\Win64 --effect "$env:APPDATA\OnnxFX\effects\<folder>" --image frame.f32 --w 1920 --h 1080
+```
+
+`python tools\image_io.py to-raw photo.jpg frame.f32 1920` makes the raw test frame and prints its size.
+
+## Licences
+
+Only add models whose licence allows your use. Many popular vision models are non-commercial
+(for example Depth Anything V2 Base and Large). Put the licence in the manifest.

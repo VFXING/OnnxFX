@@ -15,8 +15,8 @@ endif()
 
 add_compile_definitions(WIN32 WIN64 NOMINMAX UNICODE _UNICODE)
 
-# Shared core: private ORT loader + log. No link against onnxruntime.lib on purpose.
-add_library(onnxfx_core STATIC src/ort_loader.cpp src/log.cpp)
+# Shared core: private ORT loader, manifests, log. No link against onnxruntime.lib on purpose.
+add_library(onnxfx_core STATIC src/ort_loader.cpp src/manifest.cpp src/log.cpp)
 target_include_directories(onnxfx_core PUBLIC src "${ORT_DIR}/include")
 
 # OpenFX plug-in
@@ -35,24 +35,19 @@ add_custom_command(TARGET OnnxFX POST_BUILD
   # so ORT never resolves "DirectML.dll" by name (Resolve has its own 1.12 loaded).
   COMMAND ${CMAKE_COMMAND} -E remove -f "${BUNDLE}/Contents/Win64/DirectML.dll"
   COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/DirectML.dll" "${BUNDLE}/Contents/Win64/onnxfx_dml.dll"
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/models/invert.onnx" "${BUNDLE}/Contents/Resources/invert.onnx"
+  # Effects: one folder per effect (manifest.json + model files). Folders whose model files are
+  # missing are skipped by the plug-in at scan time, with the reason in the log.
+  COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects" "${BUNDLE}/Contents/Resources/effects"
   COMMENT "Assembling OnnxFX.ofx.bundle")
-
-# Depth Anything V2 Small (Apache-2.0), downloaded by scripts/get_models.ps1. Optional: without it the
-# Depth effect passes the image through and logs why.
-foreach(model depth_v2_small_fp16.onnx depth_v2_small_fp32.onnx)
-  if(EXISTS "${CMAKE_SOURCE_DIR}/models/${model}")
-    add_custom_command(TARGET OnnxFX POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/models/${model}" "${BUNDLE}/Contents/Resources/${model}")
-  else()
-    message(STATUS "models/${model} not found (run scripts/get_models.ps1); Depth effect will pass through")
-  endif()
-endforeach()
 
 # Out-of-host isolation test
 add_executable(coexist_test tests/coexist_test.cpp)
 target_link_libraries(coexist_test PRIVATE onnxfx_core)
 
-# Depth benchmark (same runtime path as the plug-in)
-add_executable(bench_depth tests/bench_depth.cpp)
-target_link_libraries(bench_depth PRIVATE onnxfx_core)
+# Runs one effect outside a host, through the same runtime path and processing as the plug-in
+add_executable(bench_effect tests/bench_effect.cpp)
+target_link_libraries(bench_effect PRIVATE onnxfx_core)
+
+# Manifest parsing and validation
+add_executable(manifest_test tests/manifest_test.cpp)
+target_link_libraries(manifest_test PRIVATE onnxfx_core)
