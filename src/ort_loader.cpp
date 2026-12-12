@@ -61,14 +61,17 @@ std::string describeAdapters() {
 
 int bestAdapterIndex() {
     IDXGIFactory1* factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory))) return 0;
-    int best = 0;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory))) return -1;
+    int best = -1;
     SIZE_T bestMem = 0;
     IDXGIAdapter1* a = nullptr;
     for (UINT i = 0; factory->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
         DXGI_ADAPTER_DESC1 d{};
         a->GetDesc1(&d);
-        if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.DedicatedVideoMemory > bestMem) {
+        // Hardware only: the software adapter (Microsoft Basic Render Driver) runs DirectML on the
+        // CPU, measured ~15x slower than ONNX Runtime's own CPU path. Integrated GPUs may report
+        // little or no dedicated memory, so any hardware adapter beats none.
+        if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (best < 0 || d.DedicatedVideoMemory > bestMem)) {
             bestMem = d.DedicatedVideoMemory;
             best = (int)i;
         }
