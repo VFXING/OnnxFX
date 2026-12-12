@@ -4,11 +4,30 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "manifest.h"
 
 namespace onnxfx::processing {
+
+// Runs f(begin, end) over [0, n) split across CPU cores. Every loop here touches each element once
+// and only writes its own slice, so slices are independent. Small jobs stay on the calling thread.
+template <class F>
+void parallelFor(int n, F&& f, int minPerThread = 16) {
+    static const int cores = std::clamp((int)std::thread::hardware_concurrency(), 1, 16);
+    const int threads = std::min(cores, std::max(1, n / std::max(1, minPerThread)));
+    if (threads <= 1) { f(0, n); return; }
+    const int chunk = (n + threads - 1) / threads;
+    std::vector<std::thread> pool;
+    pool.reserve(threads - 1);
+    for (int t = 1; t < threads; ++t) {
+        const int a = t * chunk, b = std::min(n, a + chunk);
+        if (a < b) pool.emplace_back([&f, a, b] { f(a, b); });
+    }
+    f(0, std::min(n, chunk));
+    for (std::thread& th : pool) th.join();
+}
 
 // sRGB transfer curve, via lookup tables (a pow() per pixel costs ~10 ms per 1080p frame).
 // Hosts such as Natron and Nuke hand effects linear-light pixels; the models were trained on
@@ -40,7 +59,8 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
     float scale[3], offset[3];  // v * scale + offset == (v - mean) / std
     for (int c = 0; c < 3; ++c) scale[c] = 1.0f / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
     const float sx = (float)w / mw, sy = (float)h / mh;
-    for (int y = 0; y < mh; ++y) {
+    parallelFor(mh, [&](int yBegin, int yEnd) {
+    for (int y = yBegin; y < yEnd; ++y) {
         const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.0f, (float)(h - 1));
         const int y0 = (int)fy, y1 = std::min(y0 + 1, h - 1);
         const float ty = fy - y0;
@@ -59,12 +79,14 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
             }
         }
     }
+    });
 }
 
 // Bilinear resize of one plane (sw x sh) to w x h, top-down rows.
 inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* dst) {
     const float sx = (float)sw / w, sy = (float)sh / h;
-    for (int y = 0; y < h; ++y) {
+    parallelFor(h, [&](int yBegin, int yEnd) {
+    for (int y = yBegin; y < yEnd; ++y) {
         const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.0f, (float)(sh - 1));
         const int y0 = (int)fy, y1 = std::min(y0 + 1, sh - 1);
         const float ty = fy - y0;
@@ -77,6 +99,7 @@ inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* d
             dst[(size_t)y * w + x] = top * (1 - ty) + bot * ty;
         }
     }
+    });
 }
 
 inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
@@ -86,13 +109,15 @@ inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shap
 // into the first plane of raw (which is reused as scratch).
 inline void classProbability(std::vector<float>& raw, int classes, size_t plane, int k) {
     std::vector<float> prob(plane);
-    for (size_t i = 0; i < plane; ++i) {
-        float mx = raw[i];
-        for (int c = 1; c < classes; ++c) mx = std::max(mx, raw[c * plane + i]);
-        float sum = 0;
-        for (int c = 0; c < classes; ++c) sum += std::exp(raw[c * plane + i] - mx);
-        prob[i] = std::exp(raw[k * plane + i] - mx) / sum;
-    }
+    parallelFor((int)plane, [&](int b, int e) {
+        for (size_t i = (size_t)b; i < (size_t)e; ++i) {
+            float mx = raw[i];
+            for (int c = 1; c < classes; ++c) mx = std::max(mx, raw[c * plane + i]);
+            float sum = 0;
+            for (int c = 0; c < classes; ++c) sum += std::exp(raw[c * plane + i] - mx);
+            prob[i] = std::exp(raw[k * plane + i] - mx) / sum;
+        }
+    }, 4096);
     std::copy(prob.begin(), prob.end(), raw.begin());
 }
 
@@ -109,8 +134,10 @@ inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shap
         const size_t px = (size_t)hh * ww;
         if (c <= 0 || raw.size() < px * c) { err = "model output is smaller than its shape"; return false; }
         std::vector<float> planar(px * c);
-        for (size_t i = 0; i < px; ++i)
-            for (int64_t k = 0; k < c; ++k) planar[k * px + i] = raw[i * c + k];
+        parallelFor((int)px, [&](int b, int e) {
+            for (size_t i = (size_t)b; i < (size_t)e; ++i)
+                for (int64_t k = 0; k < c; ++k) planar[k * px + i] = raw[i * c + k];
+        }, 4096);
         std::copy(planar.begin(), planar.end(), raw.begin());
         nchw.resize(shape.size() - 3);
         nchw.insert(nchw.end(), {c, hh, ww});
@@ -148,6 +175,35 @@ inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shap
     out.resize((size_t)w * h * m.outChannels);
     for (int c = 0; c < m.outChannels; ++c) resizePlane(&raw[c * plane], ow, oh, w, h, &out[(size_t)c * w * h]);
     return true;
+}
+
+// Writes the planar result (w x h, top-down) into the host's RGBA frame for the window
+// x in [x0, x1), top-down y in [y0, y1). src(x, y) and dst(x, y) return the RGBA pixel at result
+// coordinates. view: 0 = grey, 1 = cut-out (alpha). linear: decode RGB results to linear light.
+template <class SrcPx, class DstPx>
+void writeResult(const std::vector<float>& out, int w, int h, int x0, int x1, int y0, int y1, const EffectManifest& m,
+                 int view, bool linear, SrcPx src, DstPx dst) {
+    const size_t plane = (size_t)w * h;
+    const bool rgb = m.outChannels == 3 && !m.isClasses();
+    parallelFor(y1 - y0, [&](int b, int e) {
+        for (int y = y0 + b; y < y0 + e; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                const size_t i = (size_t)y * w + x;
+                const float* s = src(x, y);
+                float* d = dst(x, y);
+                if (rgb) {
+                    d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
+                    if (linear) d[0] = srgbDecode(d[0]), d[1] = srgbDecode(d[1]), d[2] = srgbDecode(d[2]);
+                } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
+                    const float a = out[i];
+                    d[0] = s[0] * a, d[1] = s[1] * a, d[2] = s[2] * a, d[3] = s[3] * a;
+                } else {
+                    d[0] = d[1] = d[2] = out[i];
+                    d[3] = 1.0f;
+                }
+            }
+        }
+    });
 }
 
 }  // namespace onnxfx::processing

@@ -82,7 +82,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!model.open(rt, opt.directML ? fx.modelGpu : fx.modelCpu, opt, err)) { printf("FAIL: open: %s\n", err.c_str()); return 1; }
     printf("provider %s, session create %.0f ms\n", model.provider().c_str(), ms(t0, Clock::now()));
 
-    std::vector<float> tensor, raw, out;
+    std::vector<float> tensor, raw, out, frame((size_t)w * h * 4);
+    double write = 0;
     std::vector<int64_t> shape;
     double pre = 0, inf = 0, post = 0, first = 0;
     for (int i = 0; i <= iters; ++i) {  // iteration 0 = warm-up
@@ -93,14 +94,18 @@ int wmain(int argc, wchar_t** argv) {
         auto p2 = Clock::now();
         if (!processing::fromTensor(raw, shape, fx, w, h, out, err, a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass)) { printf("FAIL: output: %s\n", err.c_str()); return 1; }
         auto p3 = Clock::now();
+        processing::writeResult(out, w, h, 0, w, 0, h, fx, fx.defaultView == EffectManifest::View::Alpha ? 1 : 0, get(L"--linear") == L"1",
+                                [&](int x, int y) { return &rgba[((size_t)y * w + x) * 4]; },
+                                [&](int x, int y) { return &frame[((size_t)y * w + x) * 4]; });
+        auto p4 = Clock::now();
         if (i == 0) { first = ms(p1, p2); continue; }
-        pre += ms(p0, p1), inf += ms(p1, p2), post += ms(p2, p3);
+        pre += ms(p0, p1), inf += ms(p1, p2), post += ms(p2, p3), write += ms(p3, p4);
     }
     std::string dims;
     for (int64_t d : shape) dims += (dims.empty() ? "" : "x") + std::to_string(d);
     printf("model input %dx%d, output %s\n", mw, mh, dims.c_str());
-    printf("RESULT %s %s: first run %.0f ms | avg pre %.1f ms, inference %.1f ms, post %.1f ms, total %.1f ms/frame\n",
-           fx.id.c_str(), model.provider().c_str(), first, pre / iters, inf / iters, post / iters, (pre + inf + post) / iters);
+    printf("RESULT %s %s: first run %.0f ms | avg pre %.1f ms, inference %.1f ms, post %.1f ms, write %.1f ms, total %.1f ms/frame\n",
+           fx.id.c_str(), model.provider().c_str(), first, pre / iters, inf / iters, post / iters, write / iters, (pre + inf + post + write) / iters);
     printf("DirectML modules in process after inference:%s\n", directmlModules().c_str());
     if (a.count(L"--out")) {
         std::ofstream o(get(L"--out"), std::ios::binary);
