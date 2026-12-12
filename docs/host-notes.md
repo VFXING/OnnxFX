@@ -75,7 +75,7 @@ ordinal 2, through a delay-load. It is called only when ONNX Runtime creates the
 Inside Resolve, a module named `DirectML.dll` (Resolve's 1.12) is already loaded, so the delay-load
 binds to it, whatever copy the plug-in ships.
 
-`bench_depth.exe` reproduces this by loading Resolve's `onnxruntime.dll` and `DirectML.dll` first.
+`bench_effect.exe` reproduces this by loading Resolve's `onnxruntime.dll` and `DirectML.dll` first.
 With ONNX Runtime creating the device, session creation failed:
 
 ```
@@ -91,7 +91,7 @@ The same path happened to work in one earlier Resolve session, which is what mak
 3. Call that module's `DMLCreateDevice` to get an `IDMLDevice`.
 4. Pass both to `OrtDmlApi::SessionOptionsAppendExecutionProvider_DML1`.
 
-ONNX Runtime then never resolves the name `DirectML.dll`. Proof from `bench_depth.exe` without any
+ONNX Runtime then never resolves the name `DirectML.dll`. Proof from `bench_effect.exe` without any
 host DLLs loaded: after inference, the only DirectML module in the process is `onnxfx_dml.dll`.
 Inside Resolve the log shows the device coming from `onnxfx_dml.dll` (1.15.4) while Resolve's
 `DirectML.dll` (1.12) stays loaded but unused, at the same speed as before.

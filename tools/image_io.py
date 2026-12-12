@@ -1,4 +1,4 @@
-"""Convert images to/from the raw float32 buffers used by bench_depth.
+"""Convert images to/from the raw float32 buffers used by bench_effect.
 
   python image_io.py to-raw  <image> <out.f32> [width]   -> prints "W H"
   python image_io.py to-png  <depth.f32> <W> <H> <out.png>

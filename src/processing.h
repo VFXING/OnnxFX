@@ -1,0 +1,80 @@
+// Image <-> tensor conversion driven by an effect manifest (header-only; shared by the plug-in
+// and bench_effect). Tensors are float NCHW, RGB, values (pixel - mean) / std with pixels in 0..1.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "manifest.h"
+
+namespace onnxfx::processing {
+
+// rowRGBA(y) returns a pointer to TOP-DOWN row y of an interleaved float RGBA image (w x h).
+template <class RowFn>
+void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor) {
+    const size_t plane = (size_t)mw * mh;
+    tensor.resize(plane * 3);
+    float scale[3], offset[3];  // v * scale + offset == (v - mean) / std
+    for (int c = 0; c < 3; ++c) scale[c] = 1.0f / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
+    const float sx = (float)w / mw, sy = (float)h / mh;
+    for (int y = 0; y < mh; ++y) {
+        const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.0f, (float)(h - 1));
+        const int y0 = (int)fy, y1 = std::min(y0 + 1, h - 1);
+        const float ty = fy - y0;
+        const float *r0 = rowRGBA(y0), *r1 = rowRGBA(y1);
+        for (int x = 0; x < mw; ++x) {
+            const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.0f, (float)(w - 1));
+            const int x0 = (int)fx, x1 = std::min(x0 + 1, w - 1);
+            const float tx = fx - x0;
+            for (int c = 0; c < 3; ++c) {
+                const float top = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
+                const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
+                const float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
+                tensor[c * plane + (size_t)y * mw + x] = v * scale[c] + offset[c];
+            }
+        }
+    }
+}
+
+// Bilinear resize of one plane (sw x sh) to w x h, top-down rows.
+inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* dst) {
+    const float sx = (float)sw / w, sy = (float)sh / h;
+    for (int y = 0; y < h; ++y) {
+        const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.0f, (float)(sh - 1));
+        const int y0 = (int)fy, y1 = std::min(y0 + 1, sh - 1);
+        const float ty = fy - y0;
+        for (int x = 0; x < w; ++x) {
+            const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.0f, (float)(sw - 1));
+            const int x0 = (int)fx, x1 = std::min(x0 + 1, sw - 1);
+            const float tx = fx - x0;
+            const float top = src[(size_t)y0 * sw + x0] * (1 - tx) + src[(size_t)y0 * sw + x1] * tx;
+            const float bot = src[(size_t)y1 * sw + x0] * (1 - tx) + src[(size_t)y1 * sw + x1] * tx;
+            dst[(size_t)y * w + x] = top * (1 - ty) + bot * ty;
+        }
+    }
+}
+
+// Model output (shape ends in [channels, oh, ow] or [oh, ow]) -> planar result at w x h,
+// normalised as the manifest says. Returns false if the shape does not fit the manifest.
+inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
+                       std::vector<float>& out, std::string& err) {
+    if (shape.size() < 2) { err = "model output has fewer than 2 dimensions"; return false; }
+    const int ow = (int)shape[shape.size() - 1], oh = (int)shape[shape.size() - 2];
+    const size_t plane = (size_t)ow * oh;
+    if (ow <= 0 || oh <= 0 || raw.size() < plane * m.outChannels) {
+        err = "model output is smaller than " + std::to_string(m.outChannels) + " x " + std::to_string(oh) + " x " + std::to_string(ow);
+        return false;
+    }
+    if (m.normalize == EffectManifest::Normalize::MinMax) {
+        auto [mn, mx] = std::minmax_element(raw.begin(), raw.begin() + plane * m.outChannels);
+        const float lo = *mn, range = std::max(*mx - lo, 1e-6f);
+        for (size_t i = 0; i < plane * m.outChannels; ++i) raw[i] = (raw[i] - lo) / range;
+    } else if (m.normalize == EffectManifest::Normalize::Clamp) {
+        for (size_t i = 0; i < plane * m.outChannels; ++i) raw[i] = std::clamp(raw[i], 0.0f, 1.0f);
+    }
+    out.resize((size_t)w * h * m.outChannels);
+    for (int c = 0; c < m.outChannels; ++c) resizePlane(&raw[c * plane], ow, oh, w, h, &out[(size_t)c * w * h]);
+    return true;
+}
+
+}  // namespace onnxfx::processing

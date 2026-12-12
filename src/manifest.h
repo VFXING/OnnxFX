@@ -1,0 +1,46 @@
+// Effect manifests: one folder per effect, holding manifest.json and the model file(s) it names.
+// The format is documented in docs/manifest.md. Reading a manifest never touches ONNX Runtime,
+// so it is safe during the host's plug-in scan.
+#pragma once
+#include <array>
+#include <string>
+#include <vector>
+
+namespace onnxfx {
+
+struct EffectManifest {
+    std::wstring folder;     // folder holding manifest.json
+    std::string id;          // [a-z0-9_-]; plug-in id is "com.onnxfx." + id
+    std::string label;       // name shown in the host
+    std::string group = "OnnxFX";
+    std::string description, license, source;
+
+    std::wstring modelGpu;   // absolute paths
+    std::wstring modelCpu;   // same as modelGpu when the manifest names only one
+
+    enum class Resize { ShortSide, Fixed, Native } resize = Resize::ShortSide;
+    int shortSide = 518, fixedW = 0, fixedH = 0, multipleOf = 1;
+    std::array<float, 3> mean{0, 0, 0}, stdev{1, 1, 1};
+    std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
+    bool pinDims = true;
+
+    int outChannels = 1;     // 1 (grey or alpha) or 3 (RGB)
+    enum class Normalize { MinMax, Clamp, None } normalize = Normalize::None;
+    enum class View { Grey, Alpha } defaultView = View::Grey;
+};
+
+// Reads and validates folder\manifest.json. On failure returns false and explains why in err.
+bool loadManifest(const std::wstring& folder, EffectManifest& out, std::string& err);
+
+struct DiscoveredEffects {
+    std::vector<EffectManifest> effects;
+    std::vector<std::string> problems;  // one line per skipped folder or duplicate id
+};
+
+// Every sub-folder of each root that holds a manifest.json. Earlier roots win on duplicate ids.
+DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots);
+
+// Model input size for a frame of w x h.
+void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh);
+
+}  // namespace onnxfx

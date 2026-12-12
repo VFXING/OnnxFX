@@ -1,0 +1,14 @@
+{
+  "id": "matte",
+  "label": "OnnxFX Person Matte",
+  "description": "Separates people from the background (MODNet portrait matting). Output: a grey matte or a cut-out with alpha.",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/Xenova/modnet",
+  "model": { "gpu": "modnet_fp16.onnx", "cpu": "modnet_fp32.onnx" },
+  "input": {
+    "resize": { "short_side": 512, "multiple_of": 32 },
+    "mean": [0.5, 0.5, 0.5],
+    "std": [0.5, 0.5, 0.5]
+  },
+  "output": { "channels": 1, "normalize": "clamp", "view": "alpha" }
+}

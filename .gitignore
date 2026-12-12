@@ -16,8 +16,9 @@ dist/
 # Third-party binaries are copied in locally, never committed
 third_party/onnxruntime/
 
-# Generated test models (regenerate with tools/make_test_model.py)
-models/*.onnx
+# Model files are downloaded (scripts/get_models.ps1) or generated (tools/make_test_model.py)
+effects/**/*.onnx
+models/
 
 # IDE / OS
 .vs/
