@@ -325,25 +325,11 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
         log(fx.id + ": OUTPUT MISMATCH: " + err);
         return false;
     }
-    const size_t plane = (size_t)w * h;
-    for (int y = win.y1; y < win.y2; ++y) {
-        const size_t row = (size_t)(src.bounds.y2 - 1 - y) * w;
-        for (int x = win.x1; x < win.x2; ++x) {
-            const size_t i = row + (x - src.bounds.x1);
-            const float* s = pixel(src, x, y);
-            float* d = pixel(dst, x, y);
-            if (fx.outChannels == 3 && !fx.isClasses()) {
-                d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
-                if (linear) d[0] = processing::srgbDecode(d[0]), d[1] = processing::srgbDecode(d[1]), d[2] = processing::srgbDecode(d[2]);
-            } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
-                const float a = out[i];
-                d[0] = s[0] * a, d[1] = s[1] * a, d[2] = s[2] * a, d[3] = s[3] * a;
-            } else {
-                d[0] = d[1] = d[2] = out[i];
-                d[3] = 1.0f;
-            }
-        }
-    }
+    // Result coordinates are top-down from the source's top-left; OFX rows are bottom-up.
+    const int ox = src.bounds.x1, top = src.bounds.y2 - 1;
+    processing::writeResult(out, w, h, win.x1 - ox, win.x2 - ox, top + 1 - win.y2, top + 1 - win.y1, fx, view, linear,
+                            [&](int x, int y) { return (const float*)pixel(src, ox + x, top - y); },
+                            [&](int x, int y) { return pixel(dst, ox + x, top - y); });
     if (frame <= 10 || frame % 100 == 0 || traceOn()) {
         char buf[320];
         const std::string what = fx.isClasses() ? " class \"" + fx.classes[std::clamp(cls, 0, (int)fx.classes.size() - 1)] + "\"" : "";
