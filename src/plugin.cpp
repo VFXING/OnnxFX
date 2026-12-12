@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -138,6 +139,17 @@ struct EffectState {
     int frames = 0;
 };
 std::vector<EffectState> gStates;
+
+// ONNXFX_TRACE=1: one log line per render call with host-side timings (see render()).
+bool traceOn() {
+    static const bool on = env("ONNXFX_TRACE", "0") == "1";
+    return on;
+}
+std::atomic<int> gInFlight{0};
+std::atomic<int64_t> gLastRenderEndUs{0};
+int64_t nowUs() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 bool ensureRuntime() {
     if (gRuntimeTried) return gRuntimeReady;
@@ -284,10 +296,12 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
     std::vector<float> tensor, raw, out;
     std::vector<int64_t> shape;
     std::string err, provider;
-    double tPre = 0, tInf = 0;
+    double tPre = 0, tInf = 0, tWait = 0;
     int mw = 0, mh = 0, frame = 0;
     {
+        const auto tw = Clock::now();
         std::lock_guard<std::mutex> lock(gOrtMutex);
+        tWait = msSince(tw);
         EffectManifest sized = fx;
         if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
             sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
@@ -330,11 +344,11 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
             }
         }
     }
-    if (frame <= 10 || frame % 100 == 0) {
+    if (frame <= 10 || frame % 100 == 0 || traceOn()) {
         char buf[320];
         const std::string what = fx.isClasses() ? " class \"" + fx.classes[std::clamp(cls, 0, (int)fx.classes.size() - 1)] + "\"" : "";
-        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s%s via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
-                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", what.c_str(), provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
+        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s%s via %s, model %dx%d | wait %.1f ms, pre %.1f ms, inference %.1f ms, post %.1f ms",
+                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", what.c_str(), provider.c_str(), mw, mh, tWait, tPre, tInf, msSince(t2));
         log(buf);
     }
     return true;
@@ -343,13 +357,18 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
 // ---------------------------------------------------------------- OpenFX actions
 
 OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
+    const int64_t t0 = nowUs();
+    const int inFlight = ++gInFlight;
     OfxTime time = 0;
     OfxRectI win{};
     gProp->propGetDouble(inArgs, kOfxPropTime, 0, &time);
     gProp->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &win.x1);
+    const OfxRectI requested = win;
     Image src, dst;
-    const bool ok = fetchImage(effect, kOfxImageEffectSimpleSourceClipName, time, src) &&
-                    fetchImage(effect, kOfxImageEffectOutputClipName, time, dst);
+    const bool okSrc = fetchImage(effect, kOfxImageEffectSimpleSourceClipName, time, src);
+    const int64_t t1 = nowUs();
+    const bool ok = okSrc && fetchImage(effect, kOfxImageEffectOutputClipName, time, dst);
+    const int64_t t2 = nowUs();
     OfxStatus status = kOfxStatOK;
     if (!ok || !src.floatRGBA || !dst.floatRGBA) {
         log("render: missing image or unsupported format (need float RGBA)");
@@ -362,8 +381,29 @@ OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle
                                                                  choiceParam(effect, time, kClassParam, gEffects[index].defaultClass)))
             copyWindow(src, dst, win);  // pass-through on any failure
     }
+    const int64_t t3 = nowUs();
     if (src.handle) gFx->clipReleaseImage(src.handle);
     if (dst.handle) gFx->clipReleaseImage(dst.handle);
+    const int64_t t4 = nowUs();
+    --gInFlight;
+    const int64_t prevEnd = gLastRenderEndUs.exchange(t4);
+    if (traceOn()) {
+        double scale[2] = {1, 1};
+        int seq = -1, interactive = -1, draft = -1;
+        gProp->propGetDoubleN(inArgs, kOfxImageEffectPropRenderScale, 2, scale);
+        gProp->propGetInt(inArgs, kOfxImageEffectPropSequentialRenderStatus, 0, &seq);
+        gProp->propGetInt(inArgs, kOfxImageEffectPropInteractiveRenderStatus, 0, &interactive);
+        gProp->propGetInt(inArgs, kOfxImageEffectPropRenderQualityDraft, 0, &draft);
+        char buf[400];
+        snprintf(buf, sizeof(buf),
+                 "trace %s t=%.0f tid=%lu inflight=%d gap=%.1f | fetch src %.1f, dst %.1f, effect %.1f, release %.1f, total %.1f ms | "
+                 "window %dx%d src %dx%d scale %.2f seq %d interactive %d draft %d",
+                 gEffects[index].id.c_str(), time, GetCurrentThreadId(), inFlight, prevEnd ? (t0 - prevEnd) / 1000.0 : -1.0,
+                 (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0, (t4 - t3) / 1000.0, (t4 - t0) / 1000.0,
+                 requested.x2 - requested.x1, requested.y2 - requested.y1, src.bounds.x2 - src.bounds.x1,
+                 src.bounds.y2 - src.bounds.y1, scale[0], seq, interactive, draft);
+        log(buf);
+    }
     return status;
 }
 
