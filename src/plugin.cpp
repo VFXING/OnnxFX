@@ -313,7 +313,7 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
         processing::toTensor(rowTop, w, h, mw, mh, fx, tensor, linear);
         tPre = msSince(t0);
         auto t1 = Clock::now();
-        if (!m->runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) {
+        if (!m->runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) {
             log(fx.id + ": RUN FAILED: " + err);
             return false;
         }

@@ -52,3 +52,14 @@ nodes = [
     helper.make_node("AveragePool", ["logits"], ["scores"], kernel_shape=[2, 2], strides=[2, 2]),
 ]
 save(helper.make_graph(nodes, "classes", [inp], [out], initializer=consts), root / "tests" / "fixtures" / "classes" / "classes.onnx")
+
+# classes, channels last: the same model with NHWC input and output (as TensorFlow exports have).
+inp = helper.make_tensor_value_info("input", TensorProto.FLOAT, [1, "H", "W", 3])
+out = helper.make_tensor_value_info("scores", TensorProto.FLOAT, [1, "h", "w", 4])
+nodes_nhwc = [helper.make_node("Transpose", ["input"], ["nchw"], perm=[0, 3, 1, 2])]
+nodes_nhwc += [helper.make_node(n.op_type, ["nchw" if i == "input" else i for i in n.input],
+                                ["pooled" if o == "scores" else o for o in n.output],
+                                **{a.name: helper.get_attribute_value(a) for a in n.attribute}) for n in nodes]
+nodes_nhwc.append(helper.make_node("Transpose", ["pooled"], ["scores"], perm=[0, 2, 3, 1]))
+save(helper.make_graph(nodes_nhwc, "classes_nhwc", [inp], [out], initializer=consts),
+     root / "tests" / "fixtures" / "classes_nhwc" / "classes_nhwc.onnx")

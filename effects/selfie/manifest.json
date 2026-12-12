@@ -1,0 +1,19 @@
+{
+  "id": "selfie-parts",
+  "label": "OnnxFX Selfie Parts",
+  "description": "Mattes for hair, face skin, body skin, clothes or accessories of people close to the camera (Google MediaPipe selfie multiclass).",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX (ONNX conversion of Google MediaPipe selfie_multiclass_256x256)",
+  "model": "selfie_multiclass_256.onnx",
+  "input": {
+    "resize": { "width": 256, "height": 256 },
+    "layout": "nhwc",
+    "dims": null
+  },
+  "output": {
+    "layout": "nhwc",
+    "classes": ["background", "hair", "body skin", "face skin", "clothes", "accessories"],
+    "class": "hair",
+    "view": "alpha"
+  }
+}

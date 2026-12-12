@@ -3,6 +3,7 @@
 // so it is safe during the host's plug-in scan.
 #pragma once
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@ struct EffectManifest {
     std::array<float, 3> mean{0, 0, 0}, stdev{1, 1, 1};
     std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
     bool pinDims = true;
+    bool inputNHWC = false;  // "input.layout": "nhwc" (channels last, common in TensorFlow exports)
 
     int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes
     enum class Normalize { MinMax, Clamp, None } normalize = Normalize::None;
@@ -32,9 +34,15 @@ struct EffectManifest {
     // probability of the class picked in the host, as a single-channel result.
     std::vector<std::string> classes;
     int defaultClass = 0;
+    bool outputNHWC = false;  // "output.layout": "nhwc"
 
     bool isClasses() const { return !classes.empty(); }
     bool singleResult() const { return outChannels == 1 || isClasses(); }  // grey/alpha result
+
+    // Shape of the input tensor for a model input of mw x mh.
+    std::vector<int64_t> inputShape(int mw, int mh) const {
+        return inputNHWC ? std::vector<int64_t>{1, mh, mw, 3} : std::vector<int64_t>{1, 3, mh, mw};
+    }
 };
 
 // Reads and validates folder\manifest.json. On failure returns false and explains why in err.

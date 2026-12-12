@@ -83,6 +83,14 @@ bool safeFileName(const std::string& f) {
 
 constexpr size_t kMaxClasses = 1000;
 
+bool parseLayout(const json::Value& obj, const char* section, bool& nhwc, std::string& err) {
+    std::string layout = "nchw";
+    if (!getString(obj, "layout", layout, err, false)) return false;
+    if (layout != "nchw" && layout != "nhwc") { err = std::string("\"") + section + ".layout\" must be nchw or nhwc"; return false; }
+    nhwc = layout == "nhwc";
+    return true;
+}
+
 // "classes": ["a", "b", ...] or "classes": "config.json" (a Hugging Face config with "id2label").
 bool parseClasses(const json::Value& v, EffectManifest& m, std::string& err) {
     std::vector<std::string> names;
@@ -176,6 +184,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getInt(*resize, "multiple_of", m.multipleOf, 1, 256, err)) return false;
     if (!getVec3(*input, "mean", m.mean, err) || !getVec3(*input, "std", m.stdev, err)) return false;
     if (std::any_of(m.stdev.begin(), m.stdev.end(), [](float s) { return s == 0.0f; })) { err = "\"input.std\" values must not be 0"; return false; }
+    if (!parseLayout(*input, "input", m.inputNHWC, err)) return false;
     if (const json::Value* dims = input->find("dims")) {
         if (dims->type == json::Value::Type::Null) m.pinDims = false;
         else if (!dims->isObject() || !getString(*dims, "batch", m.dimBatch, err, false) ||
@@ -189,6 +198,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     const json::Value* output = need(root, "output", err);
     if (!output) return false;
     if (!output->isObject()) { err = "\"output\" must be an object"; return false; }
+    if (!parseLayout(*output, "output", m.outputNHWC, err)) return false;
     if (const json::Value* classes = output->find("classes")) {
         if (!parseClasses(*classes, m, err)) return false;
         m.outChannels = (int)m.classes.size();

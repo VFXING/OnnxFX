@@ -1,0 +1,8 @@
+{
+  "id": "test-classes-nhwc",
+  "label": "OnnxFX Test Classes (NHWC)",
+  "description": "Test fixture: the 4-class model with channels-last input and output. Not shipped.",
+  "model": "classes_nhwc.onnx",
+  "input": { "resize": { "native": true, "multiple_of": 2 }, "layout": "nhwc", "dims": { "batch": "", "height": "H", "width": "W" } },
+  "output": { "layout": "nhwc", "classes": "config.json", "class": "green", "view": "alpha" }
+}

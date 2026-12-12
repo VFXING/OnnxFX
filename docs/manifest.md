@@ -55,6 +55,7 @@ model's own Hugging Face config, copied into the folder:
 | `input.resize` | yes | One of `{ "short_side": N }`, `{ "width": W, "height": H }` or `{ "native": true }` (the frame's own size). Add `"multiple_of": K` if the model needs sides divisible by K. |
 | `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`, pixels in 0..1. Default `[0,0,0]` and `[1,1,1]`. |
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
+| `input.layout`, `output.layout` | no | `nchw` (default) or `nhwc` for channels-last tensors. |
 | `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |
 | `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1) or `none`. Default `none`. |
 | `output.classes` | no | For segmentation models whose output has one score plane per class: a list of class names in output order, or the name of a Hugging Face `config.json` in the folder whose `id2label` gives them. The effect gets a **Class** control and shows the chosen class's probability (softmax over all classes, 0 to 1). Not combined with `channels` or `normalize`. 2 to 1000 classes. |
@@ -67,8 +68,8 @@ model's own Hugging Face config, copied into the folder:
 - One output (the first is used): float32, shape ending in `[height, width]` for 1 channel,
   `[3, height, width]` for RGB, or `[classes, height, width]` for class scores (logits). The output
   may be smaller than the input; it is resized to the frame.
-- Channels first (NCHW). Channels-last (NHWC) models, common in TensorFlow conversions, are not
-  supported yet.
+- Channels first (NCHW) by default. For channels-last models (NHWC, common in TensorFlow
+  conversions) set `"layout": "nhwc"` on `input`, `output` or both.
 - Opset supported by ONNX Runtime 1.24, and by DirectML for the GPU path. If the GPU session fails,
   the effect falls back to the CPU and logs why.
 
