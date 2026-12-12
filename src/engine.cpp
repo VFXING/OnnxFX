@@ -38,6 +38,7 @@ bool traceOn() {
 namespace {
 
 std::vector<EffectManifest> gEffects;
+std::wstring gOrtFile = L"onnxfx_ort.dll", gDmlFile = L"onnxfx_dml.dll";
 
 std::mutex gOrtMutex;  // guards everything in this section
 bool gRuntimeTried = false, gRuntimeReady = false;
@@ -64,7 +65,7 @@ bool ensureRuntime() {
     log("before load, host copy -> " + describeHostOrt());
     log("before load, C++ runtime -> " + describeModule(L"msvcp140.dll"));
     std::string err;
-    if (!loadOrt(pluginDir() + L"\\onnxfx_ort.dll", gOrt, err)) {
+    if (!loadOrt(pluginDir() + L"\\" + gOrtFile, gOrt, err)) {
         log("ORT LOAD FAILED: " + err);
         return false;
     }
@@ -85,7 +86,7 @@ bool ensureDml() {
         log("no hardware GPU found: using the CPU");
         return false;
     }
-    if (createDmlDevice(pluginDir() + L"\\onnxfx_dml.dll", adapter, gDml, err)) log(gDml.description);
+    if (createDmlDevice(pluginDir() + L"\\" + gDmlFile, adapter, gDml, err)) log(gDml.description);
     else log("OWN DIRECTML DEVICE FAILED: " + err);
     return gDml.dmlDevice != nullptr;
 }
@@ -136,6 +137,11 @@ OnnxModel* ensureModel(size_t index, int mw, int mh) {
 }
 
 }  // namespace
+
+void setRuntimeFiles(const std::wstring& ort, const std::wstring& dml) {
+    std::lock_guard<std::mutex> lock(gOrtMutex);
+    gOrtFile = ort, gDmlFile = dml;
+}
 
 void setEffects(std::vector<EffectManifest> effects) {
     std::lock_guard<std::mutex> lock(gOrtMutex);

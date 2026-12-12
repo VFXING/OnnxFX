@@ -3,7 +3,8 @@
 // AE pixels and parameters.
 //
 // Layout of the installed folder (any folder AE / Premiere scan, e.g. ...\MediaCore\OnnxFX):
-//   OnnxFX.aex, onnxfx_ort.dll, onnxfx_dml.dll, effects\<name>\manifest.json + models
+//   OnnxFX.aex, onnxfx_ort.bin, onnxfx_dml.bin (the runtime DLLs, renamed so that Premiere Pro's
+//   plug-in scan, which loads every .dll, leaves them alone), effects\<name>\manifest.json + models
 //
 // Classic (non-SmartFX) render path, 8 and 16 bits per channel: it is the path Premiere Pro
 // supports, so one code path serves both hosts. AE pixels are straight-alpha ARGB.
@@ -62,6 +63,7 @@ std::array<int, kSlots.size()> gIndex;  // slot -> engine effect index, -1 if it
 
 void discover() {
     gIndex.fill(-1);
+    engine::setRuntimeFiles(L"onnxfx_ort.bin", L"onnxfx_dml.bin");
     DiscoveredEffects found = discoverEffects({engine::pluginDir() + L"\\effects"});
     for (const std::string& p : found.problems) log("effect skipped: " + p);
     std::vector<EffectManifest> mine;

@@ -78,8 +78,10 @@ if(EXISTS "${AE_SDK_DIR}/Headers/AE_Effect.h")
   add_custom_command(TARGET OnnxFX_AE POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${AE_OUT}/effects"
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:OnnxFX_AE>" "${AE_OUT}/OnnxFX.aex"
-    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/onnxruntime.dll" "${AE_OUT}/onnxfx_ort.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/DirectML.dll" "${AE_OUT}/onnxfx_dml.dll"
+    # .bin, not .dll: Premiere Pro loads every .dll in its plug-in folders while scanning
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${AE_OUT}/onnxfx_ort.dll" "${AE_OUT}/onnxfx_dml.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/onnxruntime.dll" "${AE_OUT}/onnxfx_ort.bin"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/DirectML.dll" "${AE_OUT}/onnxfx_dml.bin"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/depth" "${AE_OUT}/effects/depth"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/matte" "${AE_OUT}/effects/matte"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/selfie" "${AE_OUT}/effects/selfie"
