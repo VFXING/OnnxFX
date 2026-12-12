@@ -13,11 +13,16 @@ $models = @(
     @{ Effect = 'matte'; File = 'modnet_fp16.onnx'; Sha256 = '25F165DA9BFD30830A575F1F0490F1ACD995975CB349BC02F3D79332E1FE5CF6'
        Url = 'https://huggingface.co/Xenova/modnet/resolve/main/onnx/model_fp16.onnx' },
     @{ Effect = 'matte'; File = 'modnet_fp32.onnx'; Sha256 = '07C308CF0FC7E6E8B2065A12ED7FC07E1DE8FEBB7DC7839D7B7F15DD66584DF9'
-       Url = 'https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx' }
+       Url = 'https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx' },
+    # Google MediaPipe selfie multiclass 256x256 (Apache-2.0), ONNX conversion pinned to commit 6db8421:
+    # https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX
+    @{ Effect = 'selfie'; File = 'selfie_multiclass_256.onnx'; Sha256 = '35EC1ECD9EE7F85073C99C00020B7F6751B69506EEACF683BC8665F6117F85B0'
+       Url = 'https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/resolve/6db8421a7150ac20558f2c24675078eb3a1a04d0/onnx/model.onnx' }
 )
 
 foreach ($m in $models) {
     $dst = Join-Path $root "effects\$($m.Effect)\$($m.File)"
+    New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
     if (-not (Test-Path $dst)) {
         Write-Host "Downloading $($m.Url)"
         Invoke-WebRequest $m.Url -OutFile $dst

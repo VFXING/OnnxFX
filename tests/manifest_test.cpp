@@ -59,6 +59,8 @@ int wmain(int argc, wchar_t** argv) {
         {"unknown default class", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky","person"],"class":"cat"}})", "not one of the classes"},
         {"one class only", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky"]}})", "2 to 1000 classes"},
         {"classes plus channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["a","b"],"channels":1}})", "cannot be combined"},
+        {"nhwc layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"nhwc"},"output":{"layout":"nhwc"}})", nullptr},
+        {"unknown layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"chw"},"output":{}})", "must be nchw or nhwc"},
         {"class without classes", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"class":"a"}})", "needs \"output.classes\""},
     };
     for (const Case& c : cases) {

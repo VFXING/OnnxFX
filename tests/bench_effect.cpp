@@ -89,7 +89,7 @@ int wmain(int argc, wchar_t** argv) {
         auto p0 = Clock::now();
         processing::toTensor([&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h, mw, mh, fx, tensor, get(L"--linear") == L"1");
         auto p1 = Clock::now();
-        if (!model.runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); return 1; }
+        if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); return 1; }
         auto p2 = Clock::now();
         if (!processing::fromTensor(raw, shape, fx, w, h, out, err, a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass)) { printf("FAIL: output: %s\n", err.c_str()); return 1; }
         auto p3 = Clock::now();

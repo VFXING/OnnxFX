@@ -31,6 +31,7 @@ inline float srgbDecode(float v) { static const Curve c(srgbDecodeExact); return
 
 // rowRGBA(y) returns a pointer to TOP-DOWN row y of an interleaved float RGBA image (w x h).
 // linearIn: the pixels are linear light and are sRGB-encoded before normalising.
+// The tensor is NCHW, or NHWC when the manifest says "input.layout": "nhwc".
 template <class RowFn>
 void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor,
               bool linearIn = false) {
@@ -53,7 +54,8 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
                 const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
                 float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
                 if (linearIn) v = srgbEncode(v);
-                tensor[c * plane + (size_t)y * mw + x] = v * scale[c] + offset[c];
+                const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * 3 + c : c * plane + (size_t)y * mw + x;
+                tensor[at] = v * scale[c] + offset[c];
             }
         }
     }
@@ -77,6 +79,9 @@ inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* d
     }
 }
 
+inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
+                       std::vector<float>& out, std::string& err, int cls);
+
 // Softmax probability of class k at every pixel of a [classes, oh, ow] score tensor, written
 // into the first plane of raw (which is reused as scratch).
 inline void classProbability(std::vector<float>& raw, int classes, size_t plane, int k) {
@@ -97,6 +102,25 @@ inline void classProbability(std::vector<float>& raw, int classes, size_t plane,
 inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
                        std::vector<float>& out, std::string& err, int cls = 0) {
     if (shape.size() < 2) { err = "model output has fewer than 2 dimensions"; return false; }
+    std::vector<int64_t> nchw = shape;
+    if (m.outputNHWC) {  // [.., h, w, c] -> planar [.., c, h, w]
+        if (shape.size() < 3) { err = "an nhwc output needs [height, width, channels]"; return false; }
+        const int64_t c = shape[shape.size() - 1], ww = shape[shape.size() - 2], hh = shape[shape.size() - 3];
+        const size_t px = (size_t)hh * ww;
+        if (c <= 0 || raw.size() < px * c) { err = "model output is smaller than its shape"; return false; }
+        std::vector<float> planar(px * c);
+        for (size_t i = 0; i < px; ++i)
+            for (int64_t k = 0; k < c; ++k) planar[k * px + i] = raw[i * c + k];
+        std::copy(planar.begin(), planar.end(), raw.begin());
+        nchw.resize(shape.size() - 3);
+        nchw.insert(nchw.end(), {c, hh, ww});
+    }
+    return fromPlanar(raw, nchw, m, w, h, out, err, cls);
+}
+
+// fromTensor after any layout change: shape ends in [channels, oh, ow] or [oh, ow].
+inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
+                       std::vector<float>& out, std::string& err, int cls) {
     const int ow = (int)shape[shape.size() - 1], oh = (int)shape[shape.size() - 2];
     const size_t plane = (size_t)ow * oh;
     if (ow <= 0 || oh <= 0 || raw.size() < plane * m.outChannels) {
