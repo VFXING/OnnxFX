@@ -102,9 +102,6 @@ inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* d
     });
 }
 
-inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
-                       std::vector<float>& out, std::string& err, int cls);
-
 // Softmax probability of class k at every pixel of a [classes, oh, ow] score tensor, written
 // into the first plane of raw (which is reused as scratch).
 inline void classProbability(std::vector<float>& raw, int classes, size_t plane, int k) {
@@ -121,13 +118,14 @@ inline void classProbability(std::vector<float>& raw, int classes, size_t plane,
     std::copy(prob.begin(), prob.end(), raw.begin());
 }
 
-// Model output (shape ends in [channels, oh, ow] or [oh, ow]) -> planar result at w x h,
-// normalised as the manifest says. For class outputs, the result is one plane: the probability
-// of class cls. Returns false if the shape does not fit the manifest.
-inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
-                       std::vector<float>& out, std::string& err, int cls = 0) {
-    if (shape.size() < 2) { err = "model output has fewer than 2 dimensions"; return false; }
-    std::vector<int64_t> nchw = shape;
+// Model output (shape ends in [channels, oh, ow] or [oh, ow], or [oh, ow, channels] for nhwc) ->
+// result planes at the model's output size ow x oh, left in raw: normalised as the manifest says,
+// one plane (the probability of class cls) for class outputs. chans = planes in the result.
+// Returns false if the shape does not fit the manifest.
+inline bool modelResult(std::vector<float>& raw, const std::vector<int64_t>& shapeIn, const EffectManifest& m, int cls,
+                        int& ow, int& oh, int& chans, std::string& err) {
+    if (shapeIn.size() < 2) { err = "model output has fewer than 2 dimensions"; return false; }
+    std::vector<int64_t> shape = shapeIn;
     if (m.outputNHWC) {  // [.., h, w, c] -> planar [.., c, h, w]
         if (shape.size() < 3) { err = "an nhwc output needs [height, width, channels]"; return false; }
         const int64_t c = shape[shape.size() - 1], ww = shape[shape.size() - 2], hh = shape[shape.size() - 3];
@@ -139,16 +137,10 @@ inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shap
                 for (int64_t k = 0; k < c; ++k) planar[k * px + i] = raw[i * c + k];
         }, 4096);
         std::copy(planar.begin(), planar.end(), raw.begin());
-        nchw.resize(shape.size() - 3);
-        nchw.insert(nchw.end(), {c, hh, ww});
+        shape.resize(shape.size() - 3);
+        shape.insert(shape.end(), {c, hh, ww});
     }
-    return fromPlanar(raw, nchw, m, w, h, out, err, cls);
-}
-
-// fromTensor after any layout change: shape ends in [channels, oh, ow] or [oh, ow].
-inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
-                       std::vector<float>& out, std::string& err, int cls) {
-    const int ow = (int)shape[shape.size() - 1], oh = (int)shape[shape.size() - 2];
+    ow = (int)shape[shape.size() - 1], oh = (int)shape[shape.size() - 2];
     const size_t plane = (size_t)ow * oh;
     if (ow <= 0 || oh <= 0 || raw.size() < plane * m.outChannels) {
         err = "model output is smaller than " + std::to_string(m.outChannels) + " x " + std::to_string(oh) + " x " + std::to_string(ow);
@@ -161,19 +153,34 @@ inline bool fromPlanar(std::vector<float>& raw, const std::vector<int64_t>& shap
             return false;
         }
         classProbability(raw, m.outChannels, plane, std::clamp(cls, 0, m.outChannels - 1));
-        out.resize((size_t)w * h);
-        resizePlane(raw.data(), ow, oh, w, h, out.data());
+        chans = 1;
+        raw.resize(plane);
         return true;
     }
+    chans = m.outChannels;
+    raw.resize(plane * chans);
     if (m.normalize == EffectManifest::Normalize::MinMax) {
-        auto [mn, mx] = std::minmax_element(raw.begin(), raw.begin() + plane * m.outChannels);
+        auto [mn, mx] = std::minmax_element(raw.begin(), raw.end());
         const float lo = *mn, range = std::max(*mx - lo, 1e-6f);
-        for (size_t i = 0; i < plane * m.outChannels; ++i) raw[i] = (raw[i] - lo) / range;
+        for (float& v : raw) v = (v - lo) / range;
     } else if (m.normalize == EffectManifest::Normalize::Clamp) {
-        for (size_t i = 0; i < plane * m.outChannels; ++i) raw[i] = std::clamp(raw[i], 0.0f, 1.0f);
+        for (float& v : raw) v = std::clamp(v, 0.0f, 1.0f);
     }
-    out.resize((size_t)w * h * m.outChannels);
-    for (int c = 0; c < m.outChannels; ++c) resizePlane(&raw[c * plane], ow, oh, w, h, &out[(size_t)c * w * h]);
+    return true;
+}
+
+// chans planes of ow x oh -> chans planes of w x h.
+inline void resizeResult(const std::vector<float>& res, int ow, int oh, int chans, int w, int h, std::vector<float>& out) {
+    out.resize((size_t)w * h * chans);
+    for (int c = 0; c < chans; ++c) resizePlane(&res[(size_t)c * ow * oh], ow, oh, w, h, &out[(size_t)c * w * h]);
+}
+
+// modelResult, then resized to the frame size w x h.
+inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
+                       std::vector<float>& out, std::string& err, int cls = 0) {
+    int ow = 0, oh = 0, chans = 0;
+    if (!modelResult(raw, shape, m, cls, ow, oh, chans, err)) return false;
+    resizeResult(raw, ow, oh, chans, w, h, out);
     return true;
 }
 

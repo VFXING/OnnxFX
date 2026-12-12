@@ -7,6 +7,9 @@
 // --class N picks the class for segmentation effects (default: the manifest's).
 // --linear 1 treats the input as linear light (sRGB-encodes it first), as the plug-in does in Natron and Nuke.
 // --out writes the result planes (channels x H x W float32) after normalisation and resizing.
+// Sequence mode: --frames N reads N frames from --image (one after another) and renders each with
+// --smooth R (0, 1, 2) exactly as the plug-in does, in order or with --order shuffle; --out then
+// holds all N results in frame order.
 #include <windows.h>
 #include <psapi.h>
 
@@ -21,6 +24,12 @@
 #include "manifest.h"
 #include "ort_loader.h"
 #include "processing.h"
+#include "temporal.h"
+
+#include <algorithm>
+#include <memory>
+#include <numeric>
+#include <random>
 
 using namespace onnxfx;
 using Clock = std::chrono::steady_clock;
@@ -56,7 +65,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!loadManifest(get(L"--effect"), fx, err)) { printf("FAIL: manifest: %s\n", err.c_str()); return 1; }
     printf("effect %s (%s)\n", fx.id.c_str(), fx.label.c_str());
 
-    std::vector<float> rgba((size_t)w * h * 4);
+    const int frames = std::max(1, _wtoi(get(L"--frames", L"1").c_str()));
+    std::vector<float> rgba((size_t)w * h * 4 * frames);
     std::ifstream f(get(L"--image"), std::ios::binary);
     if (!f.read((char*)rgba.data(), rgba.size() * sizeof(float))) { printf("FAIL: cannot read image\n"); return 1; }
 
@@ -81,6 +91,60 @@ int wmain(int argc, wchar_t** argv) {
     auto t0 = Clock::now();
     if (!model.open(rt, opt.directML ? fx.modelGpu : fx.modelCpu, opt, err)) { printf("FAIL: open: %s\n", err.c_str()); return 1; }
     printf("provider %s, session create %.0f ms\n", model.provider().c_str(), ms(t0, Clock::now()));
+
+    if (a.count(L"--frames")) {
+        const int r = std::clamp(_wtoi(get(L"--smooth", L"0").c_str()), 0, 2);
+        const int cls = a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass;
+        const bool linear = get(L"--linear") == L"1";
+        temporal::ResultCache cache((size_t)4 << 30);
+        std::vector<int> order(frames);
+        std::iota(order.begin(), order.end(), 0);
+        if (get(L"--order") == L"shuffle") std::shuffle(order.begin(), order.end(), std::mt19937(12345));
+        auto frameRows = [&](int t) { return [&rgba, t, w, h](int y) { return &rgba[((size_t)t * h + y) * w * 4]; }; };
+        int runs = 0;
+        double total = 0;
+        auto compute = [&](int t) -> std::shared_ptr<const temporal::FrameResult> {
+            std::vector<float> tensor, raw;
+            std::vector<int64_t> shape;
+            processing::toTensor(frameRows(t), w, h, mw, mh, fx, tensor, linear);
+            uint64_t key = temporal::hashTensor(tensor, 0);
+            for (uint64_t v : {(uint64_t)cls, (uint64_t)mw, (uint64_t)mh, (uint64_t)linear}) key = temporal::mixKey(key, v);
+            if (auto hit = cache.get(key)) return hit;
+            if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); exit(1); }
+            ++runs;
+            auto res = std::make_shared<temporal::FrameResult>();
+            if (!processing::modelResult(raw, shape, fx, cls, res->ow, res->oh, res->chans, err)) { printf("FAIL: output: %s\n", err.c_str()); exit(1); }
+            res->planes = std::move(raw);
+            temporal::lumaGuide(frameRows(t), w, h, res->ow, res->oh, res->guide);
+            cache.put(key, res);
+            return res;
+        };
+        std::vector<std::vector<float>> results(frames);
+        for (int t : order) {
+            auto t0 = Clock::now();
+            auto c = compute(t);
+            std::vector<float> blended = c->planes;
+            if (r > 0) {
+                std::vector<std::shared_ptr<const temporal::FrameResult>> keep{c};
+                std::vector<temporal::Sample> samples{{c.get(), 0}};
+                for (int k = -r; k <= r; ++k) {
+                    if (k == 0 || t + k < 0 || t + k >= frames) continue;
+                    keep.push_back(compute(t + k));
+                    samples.push_back({keep.back().get(), k});
+                }
+                temporal::blend(samples, r, 0.04f, blended);
+            }
+            processing::resizeResult(blended, c->ow, c->oh, c->chans, w, h, results[t]);
+            total += ms(t0, Clock::now());
+        }
+        printf("SEQUENCE %s %s: %d frames, smoothing %d, order %s: %d model runs, %.1f ms per frame\n", fx.id.c_str(),
+               model.provider().c_str(), frames, r, get(L"--order") == L"shuffle" ? "shuffled" : "in order", runs, total / frames);
+        if (a.count(L"--out")) {
+            std::ofstream o(get(L"--out"), std::ios::binary);
+            for (const auto& res : results) o.write((const char*)res.data(), res.size() * sizeof(float));
+        }
+        return 0;
+    }
 
     std::vector<float> tensor, raw, out, frame((size_t)w * h * 4);
     double write = 0;

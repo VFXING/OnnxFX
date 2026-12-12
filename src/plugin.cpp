@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -38,6 +39,7 @@
 #include "ofxProperty.h"
 #include "ort_loader.h"
 #include "processing.h"
+#include "temporal.h"
 
 #pragma comment(lib, "shell32.lib")
 
@@ -48,6 +50,8 @@ namespace {
 constexpr size_t kMaxEffects = 64;  // one entry-point trampoline per effect
 const char* const kViewParam = "view";
 const char* const kColourParam = "colour";
+const char* const kSmoothParam = "smoothing";  // 0 = off, 1 = light (1 frame each side), 2 = strong (2 frames)
+constexpr float kSmoothSigma = 0.04f;  // source luma change (0..1) at which a neighbour's weight falls to 1/e
 const char* const kClassParam = "class";    // index into EffectManifest::classes  // 0 = display-encoded input, 1 = linear-light input
 
 OfxHost* gHost = nullptr;
@@ -92,12 +96,12 @@ std::deque<std::string> gIds;  // stable storage for OfxPlugin::pluginIdentifier
 std::vector<OfxPlugin> gPlugins;
 std::once_flag gDiscoverOnce;
 
-OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs);
+OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs);
 
 template <size_t... I>
 constexpr auto makeEntries(std::index_sequence<I...>) {
     return std::array<OfxPluginEntryPoint*, sizeof...(I)>{
-        [](const char* a, const void* h, OfxPropertySetHandle i, OfxPropertySetHandle) { return mainEntry(I, a, h, i); }...};
+        [](const char* a, const void* h, OfxPropertySetHandle i, OfxPropertySetHandle o) { return mainEntry(I, a, h, i, o); }...};
 }
 const auto kEntries = makeEntries(std::make_index_sequence<kMaxEffects>{});
 
@@ -139,6 +143,9 @@ struct EffectState {
     int frames = 0;
 };
 std::vector<EffectState> gStates;
+
+// Model results by input hash, shared by all effects (own lock). ONNXFX_CACHE_MB, default 512.
+temporal::ResultCache gCache((size_t)std::clamp(std::stoll(env("ONNXFX_CACHE_MB", "512")), 0LL, 65536LL) << 20);
 
 // ONNXFX_TRACE=1: one log line per render call with host-side timings (see render()).
 bool traceOn() {
@@ -280,61 +287,148 @@ int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& f
     return v;
 }
 
-// Whole source frame -> model -> result written into the render window.
+// Model result for one source frame, from the cache or by running the model.
+struct FrameInfo {
+    std::shared_ptr<const temporal::FrameResult> result;
+    int mw = 0, mh = 0, frame = 0;
+    bool cached = false;
+    std::string provider;
+    double tPre = 0, tInf = 0, tWait = 0, tPost = 0;
+};
+
+bool computeFrame(size_t index, const Image& src, bool linear, int cls, FrameInfo& fi) {
+    using Clock = std::chrono::steady_clock;
+    auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const EffectManifest& fx = gEffects[index];
+    const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
+    // OFX rows are bottom-up; models want top-down.
+    auto rowTop = [&](int yTop) { return (const float*)pixel(src, src.bounds.x1, src.bounds.y2 - 1 - yTop); };
+    EffectManifest sized = fx;
+    if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
+        sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
+    modelInputSize(sized, w, h, fi.mw, fi.mh);
+
+    std::vector<float> tensor, raw;
+    auto t0 = Clock::now();
+    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
+    uint64_t key = temporal::hashTensor(tensor, index);
+    for (uint64_t v : {(uint64_t)cls, (uint64_t)fi.mw, (uint64_t)fi.mh, (uint64_t)linear}) key = temporal::mixKey(key, v);
+    fi.tPre = msSince(t0);
+    if ((fi.result = gCache.get(key))) {
+        fi.cached = true;
+        return true;
+    }
+    std::vector<int64_t> shape;
+    std::string err;
+    {
+        const auto tw = Clock::now();
+        std::lock_guard<std::mutex> lock(gOrtMutex);
+        fi.tWait = msSince(tw);
+        if ((fi.result = gCache.peek(key))) {  // another render thread computed it while we waited
+            fi.cached = true;
+            return true;
+        }
+        OnnxModel* m = ensureModel(index, fi.mw, fi.mh);
+        if (!m) return false;
+        fi.provider = m->provider();
+        auto t1 = Clock::now();
+        if (!m->runRaw(tensor.data(), fx.inputShape(fi.mw, fi.mh), raw, shape, err)) {
+            log(fx.id + ": RUN FAILED: " + err);
+            return false;
+        }
+        fi.tInf = msSince(t1);
+        fi.frame = ++gStates[index].frames;
+        // Stored before the lock is released, so a thread waiting for the same frame finds it.
+        auto t2 = Clock::now();
+        auto r = std::make_shared<temporal::FrameResult>();
+        if (!processing::modelResult(raw, shape, fx, cls, r->ow, r->oh, r->chans, err)) {
+            log(fx.id + ": OUTPUT MISMATCH: " + err);
+            return false;
+        }
+        r->planes = std::move(raw);
+        temporal::lumaGuide(rowTop, w, h, r->ow, r->oh, r->guide);
+        fi.tPost = msSince(t2);
+        gCache.put(key, r);
+        fi.result = std::move(r);
+    }
+    return true;
+}
+
+// Source frame(s) -> model -> result written into the render window.
 // linear: the host's pixels are linear light (Input colour = Linear). The model still sees
 // display-encoded pixels, and RGB results are decoded back to linear. Single-channel results
 // (depth, mattes) are data, not colours, and are written unchanged.
-bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view, bool linear, int cls) {
+// smooth: temporal smoothing radius in frames (0 = off); see temporal.h.
+bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const Image& src, const Image& dst, const OfxRectI& win,
+                  int view, bool linear, int cls, int smooth) {
     using Clock = std::chrono::steady_clock;
     auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     const EffectManifest& fx = gEffects[index];
     const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
     if (w < 8 || h < 8) return false;
-    // OFX rows are bottom-up; models want top-down.
-    auto rowTop = [&](int yTop) { return (const float*)pixel(src, src.bounds.x1, src.bounds.y2 - 1 - yTop); };
 
-    std::vector<float> tensor, raw, out;
-    std::vector<int64_t> shape;
-    std::string err, provider;
-    double tPre = 0, tInf = 0, tWait = 0;
-    int mw = 0, mh = 0, frame = 0;
-    {
-        const auto tw = Clock::now();
-        std::lock_guard<std::mutex> lock(gOrtMutex);
-        tWait = msSince(tw);
-        EffectManifest sized = fx;
-        if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
-            sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
-        modelInputSize(sized, w, h, mw, mh);
-        OnnxModel* m = ensureModel(index, mw, mh);
-        if (!m) return false;
-        provider = m->provider();
-        auto t0 = Clock::now();
-        processing::toTensor(rowTop, w, h, mw, mh, fx, tensor, linear);
-        tPre = msSince(t0);
-        auto t1 = Clock::now();
-        if (!m->runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) {
-            log(fx.id + ": RUN FAILED: " + err);
-            return false;
+    FrameInfo center;
+    if (!computeFrame(index, src, linear, cls, center)) return false;
+    auto t3 = Clock::now();
+    std::vector<float> blended;
+    const std::vector<float>* res = &center.result->planes;
+    int used = 0, neighboursRun = 0;
+    if (smooth > 0) {
+        double first = -1e9, last = 1e9;
+        OfxImageClipHandle clip = nullptr;
+        OfxPropertySetHandle cp = nullptr;
+        if (gFx->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, nullptr) == kOfxStatOK &&
+            gFx->clipGetPropertySet(clip, &cp) == kOfxStatOK) {
+            double range[2] = {first, last};
+            if (gProp->propGetDoubleN(cp, kOfxImageEffectPropFrameRange, 2, range) == kOfxStatOK) first = range[0], last = range[1];
         }
-        tInf = msSince(t1);
-        frame = ++gStates[index].frames;
+        std::vector<FrameInfo> neighbours;
+        std::vector<int> offsets;
+        for (int k = -smooth; k <= smooth; ++k) {
+            if (k == 0 || time + k < first || time + k > last) continue;
+            Image img;
+            if (!fetchImage(effect, kOfxImageEffectSimpleSourceClipName, time + k, img)) {
+                if (img.handle) gFx->clipReleaseImage(img.handle);
+                continue;
+            }
+            FrameInfo fi;
+            const bool same = img.floatRGBA && img.bounds.x1 == src.bounds.x1 && img.bounds.x2 == src.bounds.x2 &&
+                              img.bounds.y1 == src.bounds.y1 && img.bounds.y2 == src.bounds.y2;
+            if (same && computeFrame(index, img, linear, cls, fi)) {
+                neighbours.push_back(std::move(fi));
+                offsets.push_back(k);
+                neighboursRun += neighbours.back().cached ? 0 : 1;
+            }
+            gFx->clipReleaseImage(img.handle);
+        }
+        std::vector<temporal::Sample> samples{{center.result.get(), 0}};
+        for (size_t i = 0; i < neighbours.size(); ++i) samples.push_back({neighbours[i].result.get(), offsets[i]});
+        used = (int)neighbours.size();
+        temporal::blend(samples, smooth, kSmoothSigma, blended);
+        res = &blended;
     }
-    auto t2 = Clock::now();
-    if (!processing::fromTensor(raw, shape, fx, w, h, out, err, cls)) {
-        log(fx.id + ": OUTPUT MISMATCH: " + err);
-        return false;
-    }
+    const double tSmooth = msSince(t3);
+    auto t4 = Clock::now();
+    std::vector<float> out;
+    const temporal::FrameResult& c = *center.result;
+    processing::resizeResult(*res, c.ow, c.oh, c.chans, w, h, out);
     // Result coordinates are top-down from the source's top-left; OFX rows are bottom-up.
     const int ox = src.bounds.x1, top = src.bounds.y2 - 1;
     processing::writeResult(out, w, h, win.x1 - ox, win.x2 - ox, top + 1 - win.y2, top + 1 - win.y1, fx, view, linear,
                             [&](int x, int y) { return (const float*)pixel(src, ox + x, top - y); },
                             [&](int x, int y) { return pixel(dst, ox + x, top - y); });
-    if (frame <= 10 || frame % 100 == 0 || traceOn()) {
-        char buf[320];
+    const int frame = center.frame;
+    if ((!center.cached && (frame <= 10 || frame % 100 == 0)) || traceOn()) {
+        char buf[420];
         const std::string what = fx.isClasses() ? " class \"" + fx.classes[std::clamp(cls, 0, (int)fx.classes.size() - 1)] + "\"" : "";
-        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s%s via %s, model %dx%d | wait %.1f ms, pre %.1f ms, inference %.1f ms, post %.1f ms",
-                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", what.c_str(), provider.c_str(), mw, mh, tWait, tPre, tInf, msSince(t2));
+        size_t hits = 0, misses = 0, bytes = 0;
+        gCache.stats(hits, misses, bytes);
+        snprintf(buf, sizeof(buf),
+                 "%s t=%.0f: %dx%d %s%s %s, model %dx%d | wait %.1f ms, pre+hash %.1f ms, inference %.1f ms, post %.1f ms, "
+                 "smoothing %d (%d neighbours, %d run) %.1f ms, out %.1f ms | cache %zu hits %zu misses %.0f MB",
+                 fx.id.c_str(), time, w, h, linear ? "linear" : "display", what.c_str(),
+                 center.cached ? "cached" : ("via " + center.provider).c_str(), center.mw, center.mh, center.tWait, center.tPre,
+                 center.tInf, center.tPost, smooth, used, neighboursRun, tSmooth, msSince(t4), hits, misses, bytes / 1048576.0);
         log(buf);
     }
     return true;
@@ -362,9 +456,11 @@ OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle
     } else {
         win.x1 = std::max(win.x1, src.bounds.x1), win.x2 = std::min(win.x2, src.bounds.x2);
         win.y1 = std::max(win.y1, src.bounds.y1), win.y2 = std::min(win.y2, src.bounds.y2);
-        if (win.x2 > win.x1 && win.y2 > win.y1 && !renderEffect(index, src, dst, win, viewParam(effect, time, gEffects[index]),
-                                                                 choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1,
-                                                                 choiceParam(effect, time, kClassParam, gEffects[index].defaultClass)))
+        if (win.x2 > win.x1 && win.y2 > win.y1 &&
+            !renderEffect(index, effect, time, src, dst, win, viewParam(effect, time, gEffects[index]),
+                          choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1,
+                          choiceParam(effect, time, kClassParam, gEffects[index].defaultClass),
+                          std::clamp(choiceParam(effect, time, kSmoothParam, 0), 0, 2)))
             copyWindow(src, dst, win);  // pass-through on any failure
     }
     const int64_t t3 = nowUs();
@@ -406,6 +502,7 @@ OfxStatus describe(size_t index, OfxImageEffectHandle effect) {
     gProp->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
     gProp->propSetInt(props, kOfxImageEffectPluginPropSingleInstance, 0, 0);
     gProp->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+    gProp->propSetInt(props, kOfxImageEffectPropTemporalClipAccess, 0, 1);  // smoothing reads neighbouring frames
     return kOfxStatOK;
 }
 
@@ -415,6 +512,7 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
         gFx->clipDefine(effect, name, &props);
         gProp->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gProp->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
+        if (!strcmp(name, kOfxImageEffectSimpleSourceClipName)) gProp->propSetInt(props, kOfxImageEffectPropTemporalClipAccess, 0, 1);
     }
     const EffectManifest& fx = gEffects[index];
     OfxParamSetHandle params = nullptr;
@@ -446,10 +544,35 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
         gProp->propSetInt(props, kOfxParamPropDefault, 0, hostIsLinear() ? 1 : 0);
         gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
+    if (gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK) &&
+        gParam->paramDefine(params, kOfxParamTypeChoice, kSmoothParam, &props) == kOfxStatOK) {
+        gProp->propSetString(props, kOfxPropLabel, 0, "Temporal smoothing");
+        gProp->propSetString(props, kOfxParamPropHint, 0,
+                             "Reduces flicker by averaging each frame's result with its neighbours' where the picture did not move. "
+                             "Light: 1 frame each side. Strong: 2 frames each side. Costs extra model runs when frames are not "
+                             "rendered in order (scrubbing); in-order playback and export reuse each frame's result.");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 0, "Off");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 1, "Light (1 frame each side)");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 2, "Strong (2 frames each side)");
+        gProp->propSetInt(props, kOfxParamPropDefault, 0, 0);
+        gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    }
     return kOfxStatOK;
 }
 
-OfxStatus dispatch(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
+// Smoothing needs the source frames around the one being rendered.
+OfxStatus framesNeeded(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs) {
+    OfxTime time = 0;
+    gProp->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    const int r = std::clamp(choiceParam(effect, time, kSmoothParam, 0), 0, 2);
+    if (r == 0 || !outArgs) return kOfxStatReplyDefault;
+    const std::string prop = std::string("OfxImageClipPropFrameRange_") + kOfxImageEffectSimpleSourceClipName;
+    gProp->propSetDouble(outArgs, prop.c_str(), 0, time - r);
+    gProp->propSetDouble(outArgs, prop.c_str(), 1, time + r);
+    return kOfxStatOK;
+}
+
+OfxStatus dispatch(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs) {
     auto effect = (OfxImageEffectHandle)handle;
     if (!strcmp(action, kOfxActionLoad)) {
         if (!gHost) return kOfxStatErrMissingHostFeature;
@@ -465,15 +588,16 @@ OfxStatus dispatch(size_t index, const char* action, const void* handle, OfxProp
     if (!strcmp(action, kOfxActionDescribe)) return describe(index, effect);
     if (!strcmp(action, kOfxImageEffectActionDescribeInContext)) return describeInContext(index, effect);
     if (!strcmp(action, kOfxImageEffectActionRender)) return render(index, effect, inArgs);
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) return framesNeeded(effect, inArgs, outArgs);
     // Resolve treats kOfxStatReplyDefault from CreateInstance as "plug-in not available".
     if (!strcmp(action, kOfxActionCreateInstance) || !strcmp(action, kOfxActionDestroyInstance)) return kOfxStatOK;
     return kOfxStatReplyDefault;
 }
 
-OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs) {
+OfxStatus mainEntry(size_t index, const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs) {
     if (index >= gEffects.size()) return kOfxStatErrFatal;
     try {
-        OfxStatus st = dispatch(index, action, handle, inArgs);
+        OfxStatus st = dispatch(index, action, handle, inArgs, outArgs);
         if (!strcmp(action, kOfxActionDescribe))
             log(gEffects[index].id + " describe: host=\"" + hostName() + "\" -> " + std::to_string(st));
         return st;
