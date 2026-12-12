@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -65,6 +66,61 @@ bool getVec3(const json::Value& obj, const char* key, std::array<float, 3>& out,
     return true;
 }
 
+bool readText(const std::wstring& path, std::string& text) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    text = ss.str();
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
+        text.erase(0, 3);  // UTF-8 byte order mark
+    return true;
+}
+
+bool safeFileName(const std::string& f) {
+    return f.find("..") == std::string::npos && f.find(':') == std::string::npos && (f.empty() || (f.front() != '/' && f.front() != '\\'));
+}
+
+constexpr size_t kMaxClasses = 1000;
+
+// "classes": ["a", "b", ...] or "classes": "config.json" (a Hugging Face config with "id2label").
+bool parseClasses(const json::Value& v, EffectManifest& m, std::string& err) {
+    std::vector<std::string> names;
+    if (v.isArray()) {
+        for (const json::Value& e : v.a) {
+            if (!e.isString() || e.s.empty() || e.s.size() > 64) { err = "\"output.classes\" entries must be names of 1-64 characters"; return false; }
+            names.push_back(e.s);
+        }
+    } else if (v.isString()) {
+        if (!safeFileName(v.s)) { err = "\"output.classes\" file must be inside the effect folder"; return false; }
+        std::string text;
+        if (!readText(m.folder + L"\\" + widen(v.s), text)) { err = "cannot open " + v.s + " named by \"output.classes\""; return false; }
+        json::Value cfg;
+        try { cfg = json::parse(text); } catch (const std::exception& e) { err = v.s + ": " + e.what(); return false; }
+        const json::Value* map = cfg.find("id2label");
+        if (!map || !map->isObject()) { err = v.s + " has no \"id2label\" object"; return false; }
+        names.resize(map->o.size());
+        for (const auto& [key, label] : map->o) {
+            char* end = nullptr;
+            const long i = std::strtol(key.c_str(), &end, 10);
+            if (key.empty() || *end || i < 0 || (size_t)i >= names.size() || !label.isString() || !names[i].empty()) {
+                err = v.s + ": \"id2label\" must map 0..N-1 to names";
+                return false;
+            }
+            names[i] = label.s.empty() ? "class " + key : label.s.substr(0, 64);
+        }
+    } else {
+        err = "\"output.classes\" must be a list of names or the name of a config.json with \"id2label\"";
+        return false;
+    }
+    if (names.size() < 2 || names.size() > kMaxClasses) {
+        err = "\"output.classes\" needs 2 to " + std::to_string(kMaxClasses) + " classes";
+        return false;
+    }
+    m.classes = std::move(names);
+    return true;
+}
+
 bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err) {
     if (!root.isObject()) { err = "the file must contain a JSON object"; return false; }
     if (!getString(root, "id", m.id, err, true)) return false;
@@ -87,7 +143,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         if (!getString(*model, "gpu", gpu, err, true) || !getString(*model, "cpu", cpu, err, false)) return false;
     } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
     for (const std::string* f : {&gpu, &cpu}) {
-        if (f->find("..") != std::string::npos || f->find(':') != std::string::npos || (!f->empty() && (f->front() == '/' || f->front() == '\\'))) {
+        if (!safeFileName(*f)) {
             err = "model file names must be inside the effect folder: \"" + *f + "\"";
             return false;
         }
@@ -133,8 +189,25 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     const json::Value* output = need(root, "output", err);
     if (!output) return false;
     if (!output->isObject()) { err = "\"output\" must be an object"; return false; }
-    if (!getInt(*output, "channels", m.outChannels, 1, 3, err)) return false;
-    if (m.outChannels == 2) { err = "\"output.channels\" must be 1 or 3"; return false; }
+    if (const json::Value* classes = output->find("classes")) {
+        if (!parseClasses(*classes, m, err)) return false;
+        m.outChannels = (int)m.classes.size();
+        if (output->find("channels") || output->find("normalize")) {
+            err = "\"output.classes\" cannot be combined with \"channels\" or \"normalize\" (the class count sets the channels)";
+            return false;
+        }
+        std::string pick;
+        if (!getString(*output, "class", pick, err, false)) return false;
+        if (!pick.empty()) {
+            auto it = std::find(m.classes.begin(), m.classes.end(), pick);
+            if (it == m.classes.end()) { err = "\"output.class\" \"" + pick + "\" is not one of the classes"; return false; }
+            m.defaultClass = (int)(it - m.classes.begin());
+        }
+    } else {
+        if (output->find("class")) { err = "\"output.class\" needs \"output.classes\""; return false; }
+        if (!getInt(*output, "channels", m.outChannels, 1, 3, err)) return false;
+        if (m.outChannels == 2) { err = "\"output.channels\" must be 1 or 3"; return false; }
+    }
     std::string norm = "none", view = "grey";
     if (!getString(*output, "normalize", norm, err, false) || !getString(*output, "view", view, err, false)) return false;
     if (norm == "minmax") m.normalize = EffectManifest::Normalize::MinMax;
@@ -150,13 +223,8 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
 }  // namespace
 
 bool loadManifest(const std::wstring& folder, EffectManifest& out, std::string& err) {
-    std::ifstream f(folder + L"\\manifest.json", std::ios::binary);
-    if (!f) { err = "cannot open manifest.json"; return false; }
-    std::stringstream ss;
-    ss << f.rdbuf();
-    std::string text = ss.str();
-    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
-        text.erase(0, 3);  // UTF-8 byte order mark
+    std::string text;
+    if (!readText(folder + L"\\manifest.json", text)) { err = "cannot open manifest.json"; return false; }
     EffectManifest m;
     m.folder = folder;
     try {

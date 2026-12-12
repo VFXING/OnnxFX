@@ -36,6 +36,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring dir = root + L"\\case";
     CreateDirectoryW(dir.c_str(), nullptr);
     { std::ofstream(dir + L"\\m.onnx") << "x"; }
+    { std::ofstream(dir + L"\\config.json") << R"({"id2label":{"1":"person","0":"background","2":"car"}})"; }
 
     const std::string valid =
         R"({"id":"ok","label":"OK","model":"m.onnx","input":{"resize":{"short_side":512,"multiple_of":32}},"output":{"channels":1}})";
@@ -51,6 +52,14 @@ int wmain(int argc, wchar_t** argv) {
         {"std of zero", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"std":[1,0,1]},"output":{}})", "must not be 0"},
         {"2 output channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"channels":2}})", "1 or 3"},
         {"unknown normalize", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"normalize":"log"}})", "minmax, clamp or none"},
+        {"classes listed", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky","person"],"class":"person"}})", nullptr},
+        {"classes from config.json", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"config.json"}})", nullptr},
+        {"classes config missing", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"nope.json"}})", "cannot open nope.json"},
+        {"classes config outside folder", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"..\\c.json"}})", "inside the effect folder"},
+        {"unknown default class", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky","person"],"class":"cat"}})", "not one of the classes"},
+        {"one class only", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky"]}})", "2 to 1000 classes"},
+        {"classes plus channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["a","b"],"channels":1}})", "cannot be combined"},
+        {"class without classes", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"class":"a"}})", "needs \"output.classes\""},
     };
     for (const Case& c : cases) {
         { std::ofstream(dir + L"\\manifest.json", std::ios::binary | std::ios::trunc) << c.json; }
@@ -59,6 +68,15 @@ int wmain(int argc, wchar_t** argv) {
         const bool ok = loadManifest(dir, m, err);
         if (!c.errorContains) expect(ok, std::string(c.name) + (ok ? "" : " -> " + err));
         else expect(!ok && err.find(c.errorContains) != std::string::npos, std::string(c.name) + " -> " + err);
+    }
+
+    {  // id2label order comes from the numbers, not the file order
+        EffectManifest m;
+        std::string err;
+        { std::ofstream(dir + L"\\manifest.json", std::ios::binary | std::ios::trunc) << R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"config.json","class":"car"}})"; }
+        const bool ok = loadManifest(dir, m, err);
+        expect(ok && m.classes.size() == 3 && m.classes[0] == "background" && m.classes[2] == "car" && m.defaultClass == 2 && m.outChannels == 3,
+               "config.json id2label read in index order, default class by name");
     }
 
     // 3. Duplicate ids: the first root wins, the second is reported

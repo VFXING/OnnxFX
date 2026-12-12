@@ -46,7 +46,8 @@ namespace {
 
 constexpr size_t kMaxEffects = 64;  // one entry-point trampoline per effect
 const char* const kViewParam = "view";
-const char* const kColourParam = "colour";  // 0 = display-encoded input, 1 = linear-light input
+const char* const kColourParam = "colour";
+const char* const kClassParam = "class";    // index into EffectManifest::classes  // 0 = display-encoded input, 1 = linear-light input
 
 OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gProp = nullptr;
@@ -261,7 +262,7 @@ int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& f
     int v = fx.defaultView == EffectManifest::View::Alpha ? 1 : 0;
     OfxParamSetHandle ps = nullptr;
     OfxParamHandle ph = nullptr;
-    if (fx.outChannels == 1 && gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK &&
+    if (fx.singleResult() && gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK &&
         gParam->paramGetHandle(ps, kViewParam, &ph, nullptr) == kOfxStatOK)
         gParam->paramGetValueAtTime(ph, time, &v);
     return v;
@@ -271,7 +272,7 @@ int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& f
 // linear: the host's pixels are linear light (Input colour = Linear). The model still sees
 // display-encoded pixels, and RGB results are decoded back to linear. Single-channel results
 // (depth, mattes) are data, not colours, and are written unchanged.
-bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view, bool linear) {
+bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view, bool linear, int cls) {
     using Clock = std::chrono::steady_clock;
     auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     const EffectManifest& fx = gEffects[index];
@@ -306,7 +307,7 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
         frame = ++gStates[index].frames;
     }
     auto t2 = Clock::now();
-    if (!processing::fromTensor(raw, shape, fx, w, h, out, err)) {
+    if (!processing::fromTensor(raw, shape, fx, w, h, out, err, cls)) {
         log(fx.id + ": OUTPUT MISMATCH: " + err);
         return false;
     }
@@ -317,7 +318,7 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
             const size_t i = row + (x - src.bounds.x1);
             const float* s = pixel(src, x, y);
             float* d = pixel(dst, x, y);
-            if (fx.outChannels == 3) {
+            if (fx.outChannels == 3 && !fx.isClasses()) {
                 d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
                 if (linear) d[0] = processing::srgbDecode(d[0]), d[1] = processing::srgbDecode(d[1]), d[2] = processing::srgbDecode(d[2]);
             } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
@@ -331,8 +332,9 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
     }
     if (frame <= 10 || frame % 100 == 0) {
         char buf[320];
-        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
-                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
+        const std::string what = fx.isClasses() ? " class \"" + fx.classes[std::clamp(cls, 0, (int)fx.classes.size() - 1)] + "\"" : "";
+        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s%s via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
+                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", what.c_str(), provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
         log(buf);
     }
     return true;
@@ -356,7 +358,8 @@ OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle
         win.x1 = std::max(win.x1, src.bounds.x1), win.x2 = std::min(win.x2, src.bounds.x2);
         win.y1 = std::max(win.y1, src.bounds.y1), win.y2 = std::min(win.y2, src.bounds.y2);
         if (win.x2 > win.x1 && win.y2 > win.y1 && !renderEffect(index, src, dst, win, viewParam(effect, time, gEffects[index]),
-                                                                 choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1))
+                                                                 choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1,
+                                                                 choiceParam(effect, time, kClassParam, gEffects[index].defaultClass)))
             copyWindow(src, dst, win);  // pass-through on any failure
     }
     if (src.handle) gFx->clipReleaseImage(src.handle);
@@ -389,7 +392,15 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
     }
     const EffectManifest& fx = gEffects[index];
     OfxParamSetHandle params = nullptr;
-    if (fx.outChannels == 1 && gParam && gFx->getParamSet(effect, &params) == kOfxStatOK &&
+    if (fx.isClasses() && gParam && gFx->getParamSet(effect, &params) == kOfxStatOK &&
+        gParam->paramDefine(params, kOfxParamTypeChoice, kClassParam, &props) == kOfxStatOK) {
+        gProp->propSetString(props, kOfxPropLabel, 0, "Class");
+        gProp->propSetString(props, kOfxParamPropHint, 0, "Which of the model's classes to show, as its probability (0 to 1).");
+        for (size_t i = 0; i < fx.classes.size(); ++i) gProp->propSetString(props, kOfxParamPropChoiceOption, (int)i, fx.classes[i].c_str());
+        gProp->propSetInt(props, kOfxParamPropDefault, 0, fx.defaultClass);
+        gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    }
+    if (fx.singleResult() && gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK) &&
         gParam->paramDefine(params, kOfxParamTypeChoice, kViewParam, &props) == kOfxStatOK) {
         gProp->propSetString(props, kOfxPropLabel, 0, "Output");
         gProp->propSetString(props, kOfxParamPropHint, 0, "Grey: the model's result as a grey image. Cut-out: the source, with the result as its alpha.");

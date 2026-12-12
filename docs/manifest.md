@@ -36,6 +36,13 @@ The person matte that ships with OnnxFX ([effects/matte/manifest.json](../effect
 }
 ```
 
+A segmentation effect picks one class from the model's output. `config.json` here is the
+model's own Hugging Face config, copied into the folder:
+
+```json
+"output": { "classes": "config.json", "class": "person", "view": "alpha" }
+```
+
 ## Fields
 
 | Field | Required | Meaning |
@@ -50,13 +57,18 @@ The person matte that ships with OnnxFX ([effects/matte/manifest.json](../effect
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
 | `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |
 | `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1) or `none`. Default `none`. |
-| `output.view` | no | For 1-channel effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |
+| `output.classes` | no | For segmentation models whose output has one score plane per class: a list of class names in output order, or the name of a Hugging Face `config.json` in the folder whose `id2label` gives them. The effect gets a **Class** control and shows the chosen class's probability (softmax over all classes, 0 to 1). Not combined with `channels` or `normalize`. 2 to 1000 classes. |
+| `output.class` | no | With `classes`: the class selected by default, by name. Default: the first. |
+| `output.view` | no | For 1-channel and class effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |
 
 ## What a model must look like
 
 - One input: float32, shape `[batch, 3, height, width]`, RGB.
-- One output (the first is used): float32, shape ending in `[height, width]` for 1 channel or
-  `[3, height, width]` for RGB. The output may be smaller than the input; it is resized to the frame.
+- One output (the first is used): float32, shape ending in `[height, width]` for 1 channel,
+  `[3, height, width]` for RGB, or `[classes, height, width]` for class scores (logits). The output
+  may be smaller than the input; it is resized to the frame.
+- Channels first (NCHW). Channels-last (NHWC) models, common in TensorFlow conversions, are not
+  supported yet.
 - Opset supported by ONNX Runtime 1.24, and by DirectML for the GPU path. If the GPU session fails,
   the effect falls back to the CPU and logs why.
 

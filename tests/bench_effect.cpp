@@ -1,9 +1,10 @@
 // Runs one effect, described by its manifest, through the same runtime path and processing as the plug-in.
 // bench_effect --dir <bundle Win64 dir> --effect <effect folder> --ep cpu|dml [--device N]
 //              --image <raw RGBA float32, top-down> --w W --h H [--iters 10] [--out result.f32]
-//              [--host-ort <dll>] [--host-dml <dll>] [--legacy 1] [--linear 1]
+//              [--host-ort <dll>] [--host-dml <dll>] [--legacy 1] [--linear 1] [--class N]
 // --host-ort / --host-dml load a host's own copies first, to reproduce e.g. DaVinci Resolve's process.
 // --legacy 1 lets ONNX Runtime create the DirectML device itself (the old, host-sensitive path).
+// --class N picks the class for segmentation effects (default: the manifest's).
 // --linear 1 treats the input as linear light (sRGB-encodes it first), as the plug-in does in Natron and Nuke.
 // --out writes the result planes (channels x H x W float32) after normalisation and resizing.
 #include <windows.h>
@@ -90,7 +91,7 @@ int wmain(int argc, wchar_t** argv) {
         auto p1 = Clock::now();
         if (!model.runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); return 1; }
         auto p2 = Clock::now();
-        if (!processing::fromTensor(raw, shape, fx, w, h, out, err)) { printf("FAIL: output: %s\n", err.c_str()); return 1; }
+        if (!processing::fromTensor(raw, shape, fx, w, h, out, err, a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass)) { printf("FAIL: output: %s\n", err.c_str()); return 1; }
         auto p3 = Clock::now();
         if (i == 0) { first = ms(p1, p2); continue; }
         pre += ms(p0, p1), inf += ms(p1, p2), post += ms(p2, p3);

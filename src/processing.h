@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "manifest.h"
@@ -76,16 +77,42 @@ inline void resizePlane(const float* src, int sw, int sh, int w, int h, float* d
     }
 }
 
+// Softmax probability of class k at every pixel of a [classes, oh, ow] score tensor, written
+// into the first plane of raw (which is reused as scratch).
+inline void classProbability(std::vector<float>& raw, int classes, size_t plane, int k) {
+    std::vector<float> prob(plane);
+    for (size_t i = 0; i < plane; ++i) {
+        float mx = raw[i];
+        for (int c = 1; c < classes; ++c) mx = std::max(mx, raw[c * plane + i]);
+        float sum = 0;
+        for (int c = 0; c < classes; ++c) sum += std::exp(raw[c * plane + i] - mx);
+        prob[i] = std::exp(raw[k * plane + i] - mx) / sum;
+    }
+    std::copy(prob.begin(), prob.end(), raw.begin());
+}
+
 // Model output (shape ends in [channels, oh, ow] or [oh, ow]) -> planar result at w x h,
-// normalised as the manifest says. Returns false if the shape does not fit the manifest.
+// normalised as the manifest says. For class outputs, the result is one plane: the probability
+// of class cls. Returns false if the shape does not fit the manifest.
 inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shape, const EffectManifest& m, int w, int h,
-                       std::vector<float>& out, std::string& err) {
+                       std::vector<float>& out, std::string& err, int cls = 0) {
     if (shape.size() < 2) { err = "model output has fewer than 2 dimensions"; return false; }
     const int ow = (int)shape[shape.size() - 1], oh = (int)shape[shape.size() - 2];
     const size_t plane = (size_t)ow * oh;
     if (ow <= 0 || oh <= 0 || raw.size() < plane * m.outChannels) {
         err = "model output is smaller than " + std::to_string(m.outChannels) + " x " + std::to_string(oh) + " x " + std::to_string(ow);
         return false;
+    }
+    if (m.isClasses()) {
+        if (shape.size() < 3 || shape[shape.size() - 3] != m.outChannels) {
+            err = "the manifest lists " + std::to_string(m.outChannels) + " classes but the model output has " +
+                  (shape.size() < 3 ? std::string("no class dimension") : std::to_string(shape[shape.size() - 3]) + " channels");
+            return false;
+        }
+        classProbability(raw, m.outChannels, plane, std::clamp(cls, 0, m.outChannels - 1));
+        out.resize((size_t)w * h);
+        resizePlane(raw.data(), ow, oh, w, h, out.data());
+        return true;
     }
     if (m.normalize == EffectManifest::Normalize::MinMax) {
         auto [mn, mx] = std::minmax_element(raw.begin(), raw.begin() + plane * m.outChannels);
