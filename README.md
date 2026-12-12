@@ -10,9 +10,10 @@ DaVinci Resolve.
 > **Status: early development.** Tested in DaVinci Resolve 20.1 (free) on Windows 11 with an NVIDIA GPU.
 > There is no release build yet, and the plug-in's interface will change.
 
-<!-- HERO: generate with `python tools/make_hero.py <image>` and uncomment
-![A source image next to the depth map OnnxFX produced from it](docs/images/hero.png)
--->
+![A street at dusk next to the depth map OnnxFX produced from it: near is white, far is black](docs/images/hero.jpg)
+
+<sub>Depth computed on the GPU by the plug-in's own code path (`tools/make_hero.py`). Photo:
+Herzog-Friedrich-Straße, Innsbruck, by [Wilfredo Rodríguez](https://commons.wikimedia.org/wiki/File:Herzog-Friedrich-Stra%C3%9Fe_in_Innsbruck%27s_Historic_Old_Town,_Austria.jpg), CC0.</sub>
 
 ## What works today
 

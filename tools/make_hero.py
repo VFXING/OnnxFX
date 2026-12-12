@@ -1,9 +1,9 @@
-"""Builds docs/images/hero.png: a source image next to its OnnxFX depth map.
+"""Builds docs/images/hero.jpg: a source image next to its OnnxFX depth map.
 
 The depth map is produced by bench_depth.exe, i.e. the same runtime path, pre- and post-processing
 as the plug-in, not by a Python re-implementation.
 
-  python tools/make_hero.py <source image> [out.png]
+  python tools/make_hero.py <source image> [out.jpg or out.png]
 """
 import os
 import subprocess
@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src_path = sys.argv[1]
-out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "docs", "images", "hero.png")
+out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "docs", "images", "hero.jpg")
 bundle = os.path.join(root, "build", "bundle", "OnnxFX.ofx.bundle", "Contents")
 
 src = Image.open(src_path).convert("RGB")
@@ -43,5 +43,5 @@ except OSError:
     font = ImageFont.load_default()
 draw.text((4, 6), "Source", fill=(230, 237, 243), font=font)
 draw.text((w + gap + 4, 6), "OnnxFX Depth (Depth Anything V2 Small, GPU)", fill=(230, 237, 243), font=font)
-hero.save(out_path, optimize=True)
+hero.save(out_path, quality=88, optimize=True) if out_path.lower().endswith(".jpg") else hero.save(out_path, optimize=True)
 print("wrote", out_path, hero.size)
