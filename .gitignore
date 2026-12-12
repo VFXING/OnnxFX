@@ -1,0 +1,42 @@
+# Build outputs
+build/
+out/
+dist/
+*.ofx
+*.ofx.bundle/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.dylib
+*.so
+
+# Third-party binaries are copied in locally, never committed
+third_party/onnxruntime/
+
+# Generated test models (regenerate with tools/make_test_model.py)
+models/*.onnx
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+.DS_Store
+__pycache__/
+
+# Secrets and signing material - never commit
+.env
+.env.*
+*.p12
+*.p8
+*.pem
+*.key
+*.cer
+*.mobileprovision
+
+# Local AI-assistant working notes (kept out of the public repo)
+CLAUDE.md

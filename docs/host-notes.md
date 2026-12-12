@@ -1,0 +1,105 @@
+# Host notes
+
+What we learned running ONNX Runtime inside video hosts. Every item says what was tested and when.
+Unless noted, the host is DaVinci Resolve 20.1.0.20 (free) on Windows 11 with an RTX 3060 Ti,
+tested on 12 December 2026.
+
+## DaVinci Resolve
+
+### `kOfxActionCreateInstance` must return `kOfxStatOK`
+
+Returning `kOfxStatReplyDefault` (which the OpenFX spec allows for actions a plug-in does not handle)
+makes Resolve show *"OFX Plugin [...] is not available"* in the Inspector, and the effect never
+renders. Return `kOfxStatOK` for `kOfxActionCreateInstance` and `kOfxActionDestroyInstance`.
+
+### Resolve loads its own AI libraries before any plug-in
+
+From Resolve's program folder, already in the process when the first OpenFX render happens:
+
+| Library | File version |
+|---|---|
+| `onnxruntime.dll` | 1.13 (file version 1.13.22.1021) |
+| `DirectML.dll` | 1.12.0 |
+| `MSVCP140.dll` | 14.40.33810 |
+
+For comparison, After Effects 2027 ships ONNX Runtime 1.24.6 (seen in its install folder, not
+tested in-process).
+
+### Image layout
+
+Resolve hands the plug-in float RGBA with rows bottom-up (OpenFX convention). Most models want
+top-down rows, so flip when building the input tensor and when writing the result.
+
+### Plug-in cache
+
+Resolve records scan results in
+`%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\OFXPluginCacheV2.xml`. `status="0"` means the
+binary loaded and described itself without errors.
+
+### Fast development loop
+
+Setting `OFX_PLUGIN_PATH` to the build folder before starting Resolve makes it load the plug-in from
+there, so no administrator install is needed while developing. Resolve locks the `.ofx` and its DLLs
+while running; close it before rebuilding.
+
+## ONNX Runtime isolation
+
+### Never link `onnxruntime.lib`
+
+Linking adds an import of `onnxruntime.dll` by name. Windows resolves it to whatever module of that
+name is already in the process, which inside Resolve is version 1.13. OnnxFX loads its copy with
+`LoadLibraryExW(full path, LOAD_WITH_ALTERED_SEARCH_PATH)` and gets the API with
+`GetProcAddress("OrtGetApiBase")`.
+
+The DLL is also renamed to `onnxfx_ort.dll`. In a control test, loading an un-renamed copy by full
+path also worked next to the host's 1.13, so the rename is a second safety net, not the fix.
+
+### Do not touch ONNX Runtime during the plug-in scan
+
+Hosts load and describe every plug-in at startup. Loading a 17 MB runtime there slows every
+launch and turns a runtime problem into a "plug-in failed to load" problem. OnnxFX loads it on the
+first render.
+
+### Static C++ runtime
+
+The plug-in's own code uses the static CRT (`/MT`). Resolve has its own `MSVCP140.dll` (14.40) loaded,
+older than the system copy. A plug-in built against a newer dynamic CRT would run against that older
+one.
+
+## DirectML isolation
+
+### The problem
+
+ONNX Runtime's DirectML build imports one function from `DirectML.dll`: `DMLCreateDevice1`, by
+ordinal 2, through a delay-load. It is called only when ONNX Runtime creates the GPU device itself.
+Inside Resolve, a module named `DirectML.dll` (Resolve's 1.12) is already loaded, so the delay-load
+binds to it, whatever copy the plug-in ships.
+
+`bench_depth.exe` reproduces this by loading Resolve's `onnxruntime.dll` and `DirectML.dll` first.
+With ONNX Runtime creating the device, session creation failed:
+
+```
+AbiCustomRegistry.cpp(519) ... 80070057 The parameter is incorrect.
+```
+
+The same path happened to work in one earlier Resolve session, which is what makes it dangerous.
+
+### The fix
+
+1. Ship DirectML under a private name, `onnxfx_dml.dll`, and load it by full path.
+2. Create a D3D12 device and a direct command queue on the chosen adapter.
+3. Call that module's `DMLCreateDevice` to get an `IDMLDevice`.
+4. Pass both to `OrtDmlApi::SessionOptionsAppendExecutionProvider_DML1`.
+
+ONNX Runtime then never resolves the name `DirectML.dll`. Proof from `bench_depth.exe` without any
+host DLLs loaded: after inference, the only DirectML module in the process is `onnxfx_dml.dll`.
+Inside Resolve the log shows the device coming from `onnxfx_dml.dll` (1.15.4) while Resolve's
+`DirectML.dll` (1.12) stays loaded but unused, at the same speed as before.
+
+### Fixed input shapes
+
+The depth model has symbolic `height` and `width` inputs. Left dynamic, DirectML took about 240 ms
+per 1080p frame; pinned with `AddFreeDimensionOverrideByName` to the actual input size, about 60 ms.
+OnnxFX creates one session per input size and rebuilds it only when the frame size changes.
+
+DirectML also needs `DisableMemPattern` and `ORT_SEQUENTIAL` execution.
