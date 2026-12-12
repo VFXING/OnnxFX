@@ -31,6 +31,11 @@ inverse depth, normalised per frame: near is white, far is black. Single-channel
 result as its alpha. MODNet is trained on portraits: it handles people well and thin objects (a
 guitar neck, for example) less well.
 
+Every effect also has an **Input colour** control. Resolve passes display-encoded pixels; Natron
+and Nuke pass linear light. With *Linear*, OnnxFX encodes the frame to sRGB before the model and
+decodes RGB results back, so the model always sees the kind of image it was trained on. The default
+follows the host. Depth maps and mattes are data and are written unchanged.
+
 ## Performance
 
 Measured on 12 December 2026 with an RTX 3060 Ti and an i9-14900K, on 1920×1080 frames.
@@ -73,7 +78,8 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 |---|---|
 | DaVinci Resolve 20.1 free, Windows | Tested |
 | DaVinci Resolve Studio | Not tested yet |
-| Other OpenFX hosts (Fusion, Nuke, Vegas, Natron) | Not tested yet |
+| Natron 2.5, Windows | Tested with the command-line renderer: all three effects, on the GPU |
+| Other OpenFX hosts (Fusion, Nuke, Vegas) | Not tested yet |
 | macOS | Not built yet (needs a Core ML path) |
 | After Effects, Premiere Pro | Not supported: they do not load OpenFX plug-ins |
 

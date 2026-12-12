@@ -1,9 +1,10 @@
 // Runs one effect, described by its manifest, through the same runtime path and processing as the plug-in.
 // bench_effect --dir <bundle Win64 dir> --effect <effect folder> --ep cpu|dml [--device N]
 //              --image <raw RGBA float32, top-down> --w W --h H [--iters 10] [--out result.f32]
-//              [--host-ort <dll>] [--host-dml <dll>] [--legacy 1]
+//              [--host-ort <dll>] [--host-dml <dll>] [--legacy 1] [--linear 1]
 // --host-ort / --host-dml load a host's own copies first, to reproduce e.g. DaVinci Resolve's process.
 // --legacy 1 lets ONNX Runtime create the DirectML device itself (the old, host-sensitive path).
+// --linear 1 treats the input as linear light (sRGB-encodes it first), as the plug-in does in Natron and Nuke.
 // --out writes the result planes (channels x H x W float32) after normalisation and resizing.
 #include <windows.h>
 #include <psapi.h>
@@ -85,7 +86,7 @@ int wmain(int argc, wchar_t** argv) {
     double pre = 0, inf = 0, post = 0, first = 0;
     for (int i = 0; i <= iters; ++i) {  // iteration 0 = warm-up
         auto p0 = Clock::now();
-        processing::toTensor([&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h, mw, mh, fx, tensor);
+        processing::toTensor([&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h, mw, mh, fx, tensor, get(L"--linear") == L"1");
         auto p1 = Clock::now();
         if (!model.runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); return 1; }
         auto p2 = Clock::now();
