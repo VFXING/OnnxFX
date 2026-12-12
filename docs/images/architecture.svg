@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>OnnxFX architecture: the plug-in runs its own ONNX Runtime and DirectML inside the host process</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+
+  <!-- card (solid background so it reads in GitHub light and dark mode) -->
+  <rect x="0.5" y="0.5" width="959" height="459" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+
+  <!-- host process -->
+  <rect x="24" y="24" width="912" height="330" rx="10" fill="#f6f8fa" stroke="#afb8c1" stroke-dasharray="6 4"/>
+  <text x="44" y="52" font-size="15" font-weight="600" fill="#1f2328">Host process (DaVinci Resolve)</text>
+
+  <!-- host's own runtime -->
+  <rect x="44" y="72" width="230" height="120" rx="8" fill="#ffffff" stroke="#afb8c1"/>
+  <text x="60" y="99" font-size="13" font-weight="600" fill="#57606a">Host's own AI runtime</text>
+  <text x="60" y="124" font-size="12.5" font-family="Consolas, 'SFMono-Regular', monospace" fill="#57606a">onnxruntime.dll 1.13</text>
+  <text x="60" y="145" font-size="12.5" font-family="Consolas, 'SFMono-Regular', monospace" fill="#57606a">DirectML.dll 1.12</text>
+  <text x="60" y="176" font-size="12" font-style="italic" fill="#6e7781">OnnxFX never binds to these</text>
+
+  <!-- frame in -->
+  <rect x="44" y="222" width="230" height="112" rx="8" fill="#ffffff" stroke="#afb8c1"/>
+  <text x="60" y="249" font-size="13" font-weight="600" fill="#1f2328">Timeline frame</text>
+  <text x="60" y="272" font-size="12" fill="#57606a">float RGBA, any resolution</text>
+  <text x="60" y="293" font-size="12" fill="#57606a">OpenFX render call</text>
+  <path d="M274 278 H297 V132 H318" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- plug-in -->
+  <rect x="320" y="72" width="380" height="120" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="338" y="99" font-size="14" font-weight="600" fill="#0a3069">OnnxFX.ofx</text>
+  <text x="682" y="99" font-size="12" fill="#0a3069" text-anchor="end">OpenFX plug-in</text>
+  <g font-size="12" fill="#1f2328" text-anchor="middle">
+    <rect x="338" y="116" width="100" height="56" rx="6" fill="#ffffff" stroke="#54aeff"/>
+    <text x="388" y="140">resize +</text><text x="388" y="156">normalise</text>
+    <rect x="456" y="116" width="100" height="56" rx="6" fill="#ffffff" stroke="#54aeff"/>
+    <text x="506" y="148">run model</text>
+    <rect x="574" y="116" width="100" height="56" rx="6" fill="#ffffff" stroke="#54aeff"/>
+    <text x="624" y="140">resize back</text><text x="624" y="156">to the frame</text>
+  </g>
+  <path d="M438 144 H454" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M556 144 H572" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- private runtime -->
+  <path d="M510 192 V220" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="320" y="222" width="380" height="50" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="338" y="243" font-size="13" font-weight="600" font-family="Consolas, 'SFMono-Regular', monospace" fill="#0a3069">onnxfx_ort.dll</text>
+  <text x="338" y="262" font-size="12" fill="#57606a">ONNX Runtime 1.24.4, private renamed copy, C API only</text>
+  <path d="M510 272 V282" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="320" y="284" width="380" height="50" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="338" y="305" font-size="13" font-weight="600" font-family="Consolas, 'SFMono-Regular', monospace" fill="#0a3069">onnxfx_dml.dll</text>
+  <text x="338" y="324" font-size="12" fill="#57606a">DirectML 1.15.4, GPU device created by OnnxFX itself</text>
+
+  <!-- model -->
+  <rect x="746" y="72" width="170" height="120" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="762" y="99" font-size="13" font-weight="600" fill="#0a3069">Model file</text>
+  <text x="762" y="122" font-size="10.5" font-family="Consolas, 'SFMono-Regular', monospace" fill="#1f2328">depth_v2_small_fp16</text>
+  <text x="762" y="138" font-size="10.5" font-family="Consolas, 'SFMono-Regular', monospace" fill="#1f2328">.onnx</text>
+  <text x="762" y="162" font-size="12" fill="#57606a">next: any ONNX model</text>
+  <text x="762" y="178" font-size="12" fill="#57606a">+ a small manifest</text>
+  <path d="M746 132 H702" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- fallback note -->
+  <rect x="746" y="222" width="170" height="112" rx="8" fill="#ffffff" stroke="#afb8c1"/>
+  <text x="762" y="249" font-size="13" font-weight="600" fill="#1f2328">If anything fails</text>
+  <text x="762" y="272" font-size="12" fill="#57606a">GPU falls back to CPU,</text>
+  <text x="762" y="290" font-size="12" fill="#57606a">CPU to pass-through.</text>
+  <text x="762" y="314" font-size="12" fill="#57606a">Errors go to a log file.</text>
+
+  <!-- GPU -->
+  <path d="M510 334 V382" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="320" y="384" width="380" height="52" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="510" y="406" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">GPU</text>
+  <text x="510" y="425" font-size="12" fill="#57606a" text-anchor="middle">DirectX 12 adapter (tested so far: NVIDIA RTX 3060 Ti)</text>
+</svg>
