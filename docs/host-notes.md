@@ -120,4 +120,11 @@ Tested with `NatronRenderer` and a Python script (no GUI), Windows 11, 12 Decemb
 - **PNG output from `WriteOIIO` was sometimes corrupt** (`IDAT: CRC error`) in our runs, unrelated
   to the effect: the same renders written as TIFF were fine. Use TIFF or EXR for tests.
 - No host ONNX Runtime or DirectML is loaded in Natron, so OnnxFX's own copies are the only ones.
+- **Renders in parallel and out of order.** For a 9-frame sequence Natron ran two or three renders at
+  once, in the order 3, 5, 4, 6, 7, 1, 2, 8, 9. It honours `GetFramesNeeded`, so temporal smoothing
+  gets its neighbouring frames. Two threads can ask for the same neighbour at once; the cache is
+  checked again under the model lock, so the model still runs once per frame.
+- **The first frame written can be the project size.** Rendering a 540×960 sequence, Natron wrote the
+  first frame as 1920×1080 (the project format) with the image at the bottom left, and the rest at
+  540×960. The pixels inside are correct.
 

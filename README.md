@@ -37,23 +37,46 @@ and Nuke pass linear light. With *Linear*, OnnxFX encodes the frame to sRGB befo
 decodes RGB results back, so the model always sees the kind of image it was trained on. The default
 follows the host. Depth maps and mattes are data and are written unchanged.
 
+**Temporal smoothing** (*Off*, *Light*, *Strong*) reduces flicker. Each frame's result is averaged
+with the results of 1 (*Light*) or 2 (*Strong*) frames on each side, weighted down wherever the
+picture itself changed, so moving edges are kept. The result for a frame depends only on the
+source frames around it, never on render order, so playback, scrubbing and export give the same
+picture. Every frame's model result is cached (512 MB by default), so in-order rendering still runs
+the model once per frame; out-of-order rendering, such as scrubbing, runs it for the neighbours too.
+Measured on 48 frames of real footage (a presenter, 540×960):
+
+| | Flicker where the picture is still | Change at moving edges |
+|---|---|---|
+| Person Matte edges, Light / Strong | −32% / −43% | −4% / −7% |
+| Depth, Light / Strong | −51% / −63% | small |
+
+Extra time per frame for the matte at that size: about +6 ms (Light) and +10 ms (Strong). Tested
+standalone, including shuffled render order (identical output), and in Natron, where frames are
+rendered in parallel and out of order (within 0.001 of the standalone result). Not tested in
+Resolve yet.
+
 ## Performance
 
 Measured on 12 December 2026 with an RTX 3060 Ti and an i9-14900K, on 1920×1080 frames.
 
 | Effect and path | Model input | Model time per frame | Where measured |
 |---|---|---|---|
-| Depth, GPU fp16 | 924×518 | ~50 ms (+ ~14 ms resize and normalise) | Inside Resolve |
+| Depth, GPU fp16 | 924×518 | ~51 ms (+ ~7 ms resize, normalise and write) | bench tool |
 | Depth, GPU fp32 | 924×518 | ~78 ms | bench tool |
 | Depth, GPU fp16, short side 364 | 644×364 | ~17 ms | bench tool |
 | Depth, CPU fp32 | 924×518 | ~1,800 ms | bench tool |
-| Person Matte, GPU fp16 | 896×512 | ~13 ms (+ ~15 ms resize and normalise) | Inside Resolve |
+| Person Matte, GPU fp16 | 896×512 | ~13 ms (+ ~4 ms resize, normalise and write) | bench tool |
+| Selfie Parts, GPU | 256×256 | ~4 ms (+ ~6 ms resize, class and write) | bench tool |
 | Person Matte, CPU fp32 | 768×512 | ~300 ms | bench tool, 1920×1280 photo |
 
 GPU and CPU results agree to within 0.001 mean absolute difference on the 0 to 1 scale, for both models.
 
-Known gap: playback in Resolve currently runs at about 5 fps. Frames arrive about 200 ms apart and
-OnnxFX accounts for about 65 ms of that. The rest is not explained yet.
+The resize, normalise and write steps run on all CPU cores (before: ~14 ms per frame on one core).
+
+Playback in Resolve 20.1, measured with `ONNXFX_TRACE=1` before the multi-core change: Person Matte
+alone plays at 25 fps; Depth alone renders 12.7 frames per second, and Resolve keeps real time by
+skipping frames. Resolve renders one frame at a time, on one thread, with about 9 ms between frames.
+An earlier test showed 5 fps because six effects were stacked on one clip.
 
 ## How it works
 
@@ -79,7 +102,7 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 |---|---|
 | DaVinci Resolve 20.1 free, Windows | Tested |
 | DaVinci Resolve Studio | Not tested yet |
-| Natron 2.5, Windows | Tested with the command-line renderer: all three effects, on the GPU |
+| Natron 2.5, Windows | Tested with the command-line renderer: all effects on the GPU, and temporal smoothing on an image sequence |
 | Other OpenFX hosts (Fusion, Nuke, Vegas) | Not tested yet |
 | macOS | Not built yet (needs a Core ML path) |
 | After Effects, Premiere Pro | Not supported: they do not load OpenFX plug-ins |
@@ -127,11 +150,14 @@ Read once, on the first render. Set them in the same shell before starting the h
 | `ONNXFX_EP` | `dml` (GPU) or `cpu` | `dml` |
 | `ONNXFX_SHORT` | overrides `short_side` for every effect that resizes by short side | from the manifest |
 | `ONNXFX_DEVICE` | DXGI adapter index | the adapter with the most video memory |
+| `ONNXFX_CACHE_MB` | size of the result cache in MB (0 turns it off) | `512` |
+| `ONNXFX_TRACE` | `1` logs one line per render call with timings | off |
 
 ### Tools
 
 - `build\Release\bench_effect.exe` runs any effect folder through the same code as the plug-in and
   prints timings. Use `--host-ort` and `--host-dml` to load a host's own DLLs first and reproduce its process.
+  `--frames N --smooth R [--order shuffle]` renders a sequence with temporal smoothing, as the plug-in does.
 - `build\Release\manifest_test.exe` checks that manifests load and that broken ones are rejected clearly.
 - `build\Release\coexist_test.exe` checks that the private runtime loads next to another ONNX Runtime.
 - `tools\make_hero.py` builds a side-by-side source and depth image.
