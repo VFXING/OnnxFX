@@ -23,7 +23,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -180,6 +182,47 @@ void fromFloat(const std::vector<float>& buf, PF_EffectWorld& wld) {
     });
 }
 
+// A world's rows converted to float RGBA on first use, from any thread. A neighbour whose result is
+// cached only needs the rows its thumbnail reads (every second one); the rest are never converted.
+class LazyRows {
+public:
+    explicit LazyRows(const PF_EffectWorld& wld)
+        : wld_(wld), w_(wld.width), deep_(PF_WORLD_IS_DEEP(&wld)), buf_(new float[(size_t)wld.width * wld.height * 4]),
+          state_(new std::atomic<uint8_t>[wld.height]) {
+        for (int y = 0; y < wld.height; ++y) state_[y].store(0, std::memory_order_relaxed);
+    }
+    const float* row(int y) {
+        float* o = &buf_[(size_t)y * w_ * 4];
+        uint8_t st = state_[y].load(std::memory_order_acquire);
+        if (st == 2) return o;
+        if (st == 0 && state_[y].compare_exchange_strong(st, 1, std::memory_order_acq_rel)) {
+            const char* r = (const char*)wld_.data + (ptrdiff_t)y * wld_.rowbytes;
+            if (deep_) {
+                const PF_Pixel16* p = (const PF_Pixel16*)r;
+                for (int x = 0; x < w_; ++x)
+                    o[x * 4] = p[x].red / 32768.0f, o[x * 4 + 1] = p[x].green / 32768.0f, o[x * 4 + 2] = p[x].blue / 32768.0f,
+                              o[x * 4 + 3] = p[x].alpha / 32768.0f;
+            } else {
+                const PF_Pixel8* p = (const PF_Pixel8*)r;
+                for (int x = 0; x < w_; ++x)
+                    o[x * 4] = p[x].red / 255.0f, o[x * 4 + 1] = p[x].green / 255.0f, o[x * 4 + 2] = p[x].blue / 255.0f,
+                              o[x * 4 + 3] = p[x].alpha / 255.0f;
+            }
+            state_[y].store(2, std::memory_order_release);
+            return o;
+        }
+        while (state_[y].load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        return o;
+    }
+
+private:
+    const PF_EffectWorld& wld_;
+    const int w_;
+    const bool deep_;
+    std::unique_ptr<float[]> buf_;  // not zero-filled: every row is written before it is read
+    std::unique_ptr<std::atomic<uint8_t>[]> state_;
+};
+
 int popup(PF_ParamDef* params[], int index, int def) { return index >= 0 ? params[index]->u.pd.value - 1 : def; }
 
 bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
@@ -199,14 +242,19 @@ bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output
     const double step = std::max<A_long>(1, in_data->time_step);
     auto frameOf = [&](A_long t) { return t / step; };  // layer time in frames, the cache's time
 
+    double tConv = 0, tCheckout = 0, tNbConv = 0, tNbCompute = 0, tFinish = 0, tOut = 0;
+    auto tc = Clock::now();
     std::vector<float> rgba;
     toFloat(src, rgba);
+    tConv = msSince(tc);
+    tc = Clock::now();
     auto rows = [](const std::vector<float>& b, int w) { return [&b, w](int y) { return &b[(size_t)y * w * 4]; }; };
     engine::FrameInfo center;
     // instance 0: AE has no stable per-instance id in the classic path; the cache's source
     // thumbnail check keeps results from different layers apart.
     if (!engine::computeFrame(index, 0, frameOf(in_data->current_time), rows(rgba, w), w, h, linear, cls, center)) return false;
 
+    const double tCenter = msSince(tc);
     std::vector<engine::FrameInfo> nb;
     std::vector<int> offsets;
     nb.reserve(4);
@@ -216,38 +264,50 @@ bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output
         if (k == 0 || t < 0 || (in_data->total_time > 0 && t >= in_data->total_time)) continue;
         PF_ParamDef p;
         AEFX_CLR_STRUCT(p);
-        if (PF_CHECKOUT_PARAM(in_data, 0, t, in_data->time_step, in_data->time_scale, &p) != PF_Err_NONE) continue;
+        tc = Clock::now();
+        const PF_Err ce = PF_CHECKOUT_PARAM(in_data, 0, t, in_data->time_step, in_data->time_scale, &p);
+        tCheckout += msSince(tc);
+        if (ce != PF_Err_NONE) continue;
         const PF_EffectWorld& n = p.u.ld;
         if (n.data && n.width == w && n.height == h) {
-            std::vector<float> nrgba;
-            toFloat(n, nrgba);
+            tc = Clock::now();
+            LazyRows lazy(n);
+            tNbConv += msSince(tc);
+            tc = Clock::now();
             engine::FrameInfo fi;
-            if (engine::computeFrame(index, 0, frameOf(t), rows(nrgba, w), w, h, linear, cls, fi)) {
+            if (engine::computeFrame(index, 0, frameOf(t), [&lazy](int y) { return lazy.row(y); }, w, h, linear, cls, fi)) {
                 runs += fi.cached ? 0 : 1;
                 nb.push_back(std::move(fi));
                 offsets.push_back(k);
             }
+            tNbCompute += msSince(tc);
         }
         PF_CHECKIN_PARAM(in_data, &p);
     }
     std::vector<std::pair<const engine::FrameInfo*, int>> samples;
     for (size_t i = 0; i < nb.size(); ++i) samples.push_back({&nb[i], offsets[i]});
+    tc = Clock::now();
     std::vector<float> res, out((size_t)w * h * 4);
     engine::finish(center, samples, smooth, w, h, res);
+    tFinish = msSince(tc);
+    tc = Clock::now();
     processing::writeResult(res, w, h, 0, w, 0, h, *fx, view, linear, [&](int x, int y) { return &rgba[((size_t)y * w + x) * 4]; },
                             [&](int x, int y) { return &out[((size_t)y * w + x) * 4]; });
     fromFloat(out, *output);
+    tOut = msSince(tc);
 
     if ((!center.cached && (center.frame <= 10 || center.frame % 100 == 0)) || engine::traceOn()) {
-        char buf[400];
+        char buf[700];
         size_t hits = 0, misses = 0, bytes = 0;
         engine::cacheStats(hits, misses, bytes);
         snprintf(buf, sizeof(buf),
-                 "%s [%s] t=%.0f: %dx%d %d-bit %s, model %dx%d | inference %.1f ms | smoothing %d (%zu neighbours, %d run) | total %.1f ms | "
-                 "cache %zu hits %zu misses %.0f MB",
+                 "%s [%s] t=%.0f: %dx%d %d-bit %s, model %dx%d | inference %.1f ms | smoothing %d (%zu neighbours, %d run) | total %.1f ms "
+                 "= convert %.1f, frame %.1f (pre %.1f, wait %.1f, post %.1f), neighbours: checkout %.1f, convert %.1f, frame %.1f; "
+                 "blend+resize %.1f, write %.1f | cache %zu hits %zu misses %.0f MB",
                  fx->id.c_str(), in_data->appl_id == 'PrMr' ? "Premiere" : "AE", frameOf(in_data->current_time), w, h,
                  PF_WORLD_IS_DEEP(&src) ? 16 : 8, center.cached ? "cached" : ("via " + center.provider).c_str(), center.mw, center.mh,
-                 center.tInf, smooth, nb.size(), runs, msSince(t0), hits, misses, bytes / 1048576.0);
+                 center.tInf, smooth, nb.size(), runs, msSince(t0), tConv, tCenter, center.tPre, center.tWait, center.tPost, tCheckout,
+                 tNbConv, tNbCompute, tFinish, tOut, hits, misses, bytes / 1048576.0);
         log(buf);
     }
     return true;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -13,20 +14,36 @@ namespace onnxfx::processing {
 
 // Runs f(begin, end) over [0, n) split across CPU cores. Every loop here touches each element once
 // and only writes its own slice, so slices are independent. Small jobs stay on the calling thread.
+// Extra worker threads all parallelFor calls in this module may use at once. Hosts such as After
+// Effects render several frames at the same time; without a shared budget every render would start
+// its own 16 threads and the CPU work would slow down ~10x (measured in AE 2027).
+inline std::atomic<int>& parallelBusy() {
+    static std::atomic<int> busy{0};
+    return busy;
+}
+
 template <class F>
 void parallelFor(int n, F&& f, int minPerThread = 16) {
     static const int cores = std::clamp((int)std::thread::hardware_concurrency(), 1, 16);
-    const int threads = std::min(cores, std::max(1, n / std::max(1, minPerThread)));
-    if (threads <= 1) { f(0, n); return; }
+    int extra = std::min(cores, std::max(1, n / std::max(1, minPerThread))) - 1;
+    if (extra > 0) {
+        const int before = parallelBusy().fetch_add(extra);
+        const int allowed = std::clamp(cores - 1 - before, 0, extra);
+        if (allowed < extra) parallelBusy().fetch_sub(extra - allowed);
+        extra = allowed;
+    }
+    if (extra <= 0) { f(0, n); return; }
+    const int threads = extra + 1;
     const int chunk = (n + threads - 1) / threads;
     std::vector<std::thread> pool;
-    pool.reserve(threads - 1);
+    pool.reserve(extra);
     for (int t = 1; t < threads; ++t) {
         const int a = t * chunk, b = std::min(n, a + chunk);
         if (a < b) pool.emplace_back([&f, a, b] { f(a, b); });
     }
     f(0, std::min(n, chunk));
     for (std::thread& th : pool) th.join();
+    parallelBusy().fetch_sub(extra);
 }
 
 // sRGB transfer curve, via lookup tables (a pow() per pixel costs ~10 ms per 1080p frame).
