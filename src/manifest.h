@@ -24,9 +24,17 @@ struct EffectManifest {
     std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
     bool pinDims = true;
 
-    int outChannels = 1;     // 1 (grey or alpha) or 3 (RGB)
+    int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes
     enum class Normalize { MinMax, Clamp, None } normalize = Normalize::None;
     enum class View { Grey, Alpha } defaultView = View::Grey;
+
+    // Segmentation: the output holds one score plane per class. The effect shows the softmax
+    // probability of the class picked in the host, as a single-channel result.
+    std::vector<std::string> classes;
+    int defaultClass = 0;
+
+    bool isClasses() const { return !classes.empty(); }
+    bool singleResult() const { return outChannels == 1 || isClasses(); }  // grey/alpha result
 };
 
 // Reads and validates folder\manifest.json. On failure returns false and explains why in err.

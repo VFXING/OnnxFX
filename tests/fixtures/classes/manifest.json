@@ -1,0 +1,8 @@
+{
+  "id": "test-classes",
+  "label": "OnnxFX Test Classes",
+  "description": "Test fixture: 4 classes (red, green, blue, dark). Not shipped.",
+  "model": "classes.onnx",
+  "input": { "resize": { "native": true, "multiple_of": 2 }, "dims": { "batch": "", "height": "H", "width": "W" } },
+  "output": { "classes": "config.json", "class": "green", "view": "alpha" }
+}

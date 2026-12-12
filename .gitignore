@@ -18,6 +18,7 @@ third_party/onnxruntime/
 
 # Model files are downloaded (scripts/get_models.ps1) or generated (tools/make_test_model.py)
 effects/**/*.onnx
+tests/fixtures/**/*.onnx
 models/
 
 # IDE / OS
