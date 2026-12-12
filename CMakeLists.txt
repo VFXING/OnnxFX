@@ -51,3 +51,39 @@ target_link_libraries(bench_effect PRIVATE onnxfx_core)
 # Manifest parsing and validation
 add_executable(manifest_test tests/manifest_test.cpp)
 target_link_libraries(manifest_test PRIVATE onnxfx_core)
+
+# After Effects / Premiere Pro plug-in (needs the AE SDK; skipped without it)
+set(AE_SDK_DIR "$ENV{USERPROFILE}/Downloads/ae25.6_61.64bit.AfterEffectsSDK.zstd/after-effects-sdk-main/Examples"
+    CACHE PATH "After Effects SDK Examples folder (Headers/, Util/, Resources/)")
+if(EXISTS "${AE_SDK_DIR}/Headers/AE_Effect.h")
+  # PiPL: preprocess the .r, convert with PiPLtool, preprocess again into a .rc (the SDK's method)
+  set(PIPL_DIR "${CMAKE_BINARY_DIR}/pipl")
+  file(MAKE_DIRECTORY "${PIPL_DIR}")
+  add_custom_command(OUTPUT "${PIPL_DIR}/onnxfx_ae.rc"
+    COMMAND "${CMAKE_CXX_COMPILER}" /nologo /I "${AE_SDK_DIR}/Headers" /EP /P "/Fi${PIPL_DIR}/onnxfx_ae.rr" /Tc "${CMAKE_SOURCE_DIR}/src/ae/onnxfx_ae.r"
+    COMMAND "${AE_SDK_DIR}/Resources/PiPLtool.exe" "${PIPL_DIR}/onnxfx_ae.rr" "${PIPL_DIR}/onnxfx_ae.rrc"
+    COMMAND "${CMAKE_CXX_COMPILER}" /nologo /D MSWindows /EP /P "/Fi${PIPL_DIR}/onnxfx_ae.rc" /Tc "${PIPL_DIR}/onnxfx_ae.rrc"
+    DEPENDS "${CMAKE_SOURCE_DIR}/src/ae/onnxfx_ae.r"
+    COMMENT "Compiling the PiPL"
+    VERBATIM)
+  add_library(OnnxFX_AE MODULE src/ae/ae_plugin.cpp "${PIPL_DIR}/onnxfx_ae.rc")
+  target_include_directories(OnnxFX_AE PRIVATE "${AE_SDK_DIR}/Headers" "${AE_SDK_DIR}/Headers/SP" "${AE_SDK_DIR}/Util"
+                             "${AE_SDK_DIR}/Resources")
+  target_compile_definitions(OnnxFX_AE PRIVATE MSWindows)
+  target_link_libraries(OnnxFX_AE PRIVATE onnxfx_core)
+  set_target_properties(OnnxFX_AE PROPERTIES PREFIX "" OUTPUT_NAME "OnnxFX" SUFFIX ".aex")
+
+  # build/ae/OnnxFX: the folder to put in a plug-in folder AE and Premiere scan (e.g. MediaCore)
+  set(AE_OUT "${CMAKE_BINARY_DIR}/ae/OnnxFX")
+  add_custom_command(TARGET OnnxFX_AE POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${AE_OUT}/effects"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:OnnxFX_AE>" "${AE_OUT}/OnnxFX.aex"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/onnxruntime.dll" "${AE_OUT}/onnxfx_ort.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ORT_DIR}/bin/DirectML.dll" "${AE_OUT}/onnxfx_dml.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/depth" "${AE_OUT}/effects/depth"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/matte" "${AE_OUT}/effects/matte"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/selfie" "${AE_OUT}/effects/selfie"
+    COMMENT "Assembling build/ae/OnnxFX")
+else()
+  message(STATUS "After Effects SDK not found at ${AE_SDK_DIR}: skipping the AE plug-in")
+endif()
