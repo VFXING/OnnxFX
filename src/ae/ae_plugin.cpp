@@ -1,0 +1,300 @@
+// OnnxFX for After Effects and Premiere Pro: one .aex with three effects (Depth, Person Matte,
+// Selfie Parts). Everything model-related is in the shared engine (engine.h); this file converts
+// AE pixels and parameters.
+//
+// Layout of the installed folder (any folder AE / Premiere scan, e.g. ...\MediaCore\OnnxFX):
+//   OnnxFX.aex, onnxfx_ort.dll, onnxfx_dml.dll, effects\<name>\manifest.json + models
+//
+// Classic (non-SmartFX) render path, 8 and 16 bits per channel: it is the path Premiere Pro
+// supports, so one code path serves both hosts. AE pixels are straight-alpha ARGB.
+// Isolation rules are the OpenFX plug-in's (see plugin.cpp): the runtime loads on first render
+// from our renamed copies, and every failure passes the source through.
+#include "AEConfig.h"
+
+#include <windows.h>
+
+#include "AE_Effect.h"
+#include "AE_EffectCB.h"
+#include "AE_Macros.h"
+#include "Param_Utils.h"
+#include "entry.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "engine.h"
+#include "log.h"
+#include "manifest.h"
+#include "processing.h"
+
+using namespace onnxfx;
+
+namespace {
+
+// One slot per AE effect. The PiPL (onnxfx_ae.r) lists the same names and entry points.
+struct Slot {
+    const char* manifestId;
+    const char* name;
+    const char* matchName;
+    const char* entry;
+};
+constexpr std::array<Slot, 3> kSlots = {{
+    {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
+    {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
+    {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
+}};
+constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
+constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
+constexpr PF_OutFlags2 kOutFlags2 = PF_OutFlag2_SUPPORTS_THREADED_RENDERING;
+
+// Parameter disk ids: never change them, saved projects refer to them.
+enum ParamId { kIdClass = 1, kIdView = 2, kIdColour = 3, kIdSmooth = 4 };
+
+std::once_flag gDiscoverOnce;
+std::array<int, kSlots.size()> gIndex;  // slot -> engine effect index, -1 if its manifest is missing
+
+void discover() {
+    gIndex.fill(-1);
+    DiscoveredEffects found = discoverEffects({engine::pluginDir() + L"\\effects"});
+    for (const std::string& p : found.problems) log("effect skipped: " + p);
+    std::vector<EffectManifest> mine;
+    for (size_t s = 0; s < kSlots.size(); ++s) {
+        for (auto& fx : found.effects)
+            if (fx.id == kSlots[s].manifestId) {
+                gIndex[s] = (int)mine.size();
+                mine.push_back(fx);
+                log(std::string("AE effect ") + kSlots[s].name + ": " + narrow(fx.folder));
+            }
+        if (gIndex[s] < 0) log(std::string("AE effect ") + kSlots[s].name + ": manifest \"" + kSlots[s].manifestId + "\" NOT FOUND");
+    }
+    engine::setEffects(std::move(mine));
+}
+
+const EffectManifest* manifest(int slot) {
+    std::call_once(gDiscoverOnce, discover);
+    return gIndex[slot] < 0 ? nullptr : &engine::effects()[gIndex[slot]];
+}
+
+// Parameter indices for a slot (0 is the input layer); -1 = not present.
+struct Layout {
+    int cls = -1, view = -1, colour = -1, smooth = -1, count = 1;
+};
+Layout layout(int slot) {
+    const EffectManifest* fx = manifest(slot);
+    Layout l;
+    if (fx && fx->isClasses()) l.cls = l.count++;
+    if (!fx || fx->singleResult()) l.view = l.count++;
+    l.colour = l.count++;
+    l.smooth = l.count++;
+    return l;
+}
+
+// ---------------------------------------------------------------- commands
+
+PF_Err about(PF_InData* in_data, PF_OutData* out_data, int slot) {
+    snprintf(out_data->return_msg, sizeof(out_data->return_msg), "%s 0.1.0\rAI vision models as effects. Apache-2.0.\rgithub.com/VFXING/OnnxFX",
+             kSlots[slot].name);
+    return PF_Err_NONE;
+}
+
+PF_Err globalSetup(PF_OutData* out_data, int slot) {
+    manifest(slot);  // reads the manifests (plain JSON); the runtime loads on first render
+    out_data->my_version = kVersion;
+    out_data->out_flags = kOutFlags;
+    out_data->out_flags2 = kOutFlags2;
+    return PF_Err_NONE;
+}
+
+PF_Err paramsSetup(PF_InData* in_data, PF_OutData* out_data, int slot) {
+    const EffectManifest* fx = manifest(slot);
+    const Layout l = layout(slot);
+    PF_ParamDef def;
+    static std::array<std::string, kSlots.size()> classNames;  // must outlive the call
+    if (l.cls >= 0) {
+        std::string& names = classNames[slot];
+        names.clear();
+        for (size_t i = 0; i < fx->classes.size(); ++i) {
+            std::string n = fx->classes[i];
+            if (!n.empty()) n[0] = (char)toupper((unsigned char)n[0]);
+            names += (i ? "|" : "") + n;
+        }
+        AEFX_CLR_STRUCT(def);
+        PF_ADD_POPUP("Class", (A_short)fx->classes.size(), (A_short)(fx->defaultClass + 1), names.c_str(), kIdClass);
+    }
+    if (l.view >= 0) {
+        AEFX_CLR_STRUCT(def);
+        PF_ADD_POPUP("Output", 2, (fx && fx->defaultView == EffectManifest::View::Alpha) ? 2 : 1, "Grey|Cut-out (alpha)", kIdView);
+    }
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_POPUP("Input colour", 2, 1, "Display (sRGB / Rec.709)|Linear", kIdColour);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_POPUP("Temporal smoothing", 3, 1, "Off|Light (1 frame each side)|Strong (2 frames each side)", kIdSmooth);
+    out_data->num_params = l.count;
+    return PF_Err_NONE;
+}
+
+// Host world -> float RGBA, top-down (AE rows are top-down already).
+void toFloat(const PF_EffectWorld& wld, std::vector<float>& buf) {
+    const int w = wld.width, h = wld.height;
+    buf.resize((size_t)w * h * 4);
+    const bool deep = PF_WORLD_IS_DEEP(&wld);
+    processing::parallelFor(h, [&](int b, int e) {
+        for (int y = b; y < e; ++y) {
+            const char* row = (const char*)wld.data + (ptrdiff_t)y * wld.rowbytes;
+            float* o = &buf[(size_t)y * w * 4];
+            if (deep) {
+                const PF_Pixel16* p = (const PF_Pixel16*)row;
+                for (int x = 0; x < w; ++x, o += 4)
+                    o[0] = p[x].red / 32768.0f, o[1] = p[x].green / 32768.0f, o[2] = p[x].blue / 32768.0f, o[3] = p[x].alpha / 32768.0f;
+            } else {
+                const PF_Pixel8* p = (const PF_Pixel8*)row;
+                for (int x = 0; x < w; ++x, o += 4)
+                    o[0] = p[x].red / 255.0f, o[1] = p[x].green / 255.0f, o[2] = p[x].blue / 255.0f, o[3] = p[x].alpha / 255.0f;
+            }
+        }
+    });
+}
+
+void fromFloat(const std::vector<float>& buf, PF_EffectWorld& wld) {
+    const int w = wld.width, h = wld.height;
+    const bool deep = PF_WORLD_IS_DEEP(&wld);
+    processing::parallelFor(h, [&](int b, int e) {
+        for (int y = b; y < e; ++y) {
+            char* row = (char*)wld.data + (ptrdiff_t)y * wld.rowbytes;
+            const float* i = &buf[(size_t)y * w * 4];
+            if (deep) {
+                auto q = [](float v) { return (A_u_short)std::lround(std::clamp(v, 0.0f, 1.0f) * 32768.0f); };
+                PF_Pixel16* p = (PF_Pixel16*)row;
+                for (int x = 0; x < w; ++x, i += 4) p[x].red = q(i[0]), p[x].green = q(i[1]), p[x].blue = q(i[2]), p[x].alpha = q(i[3]);
+            } else {
+                auto q = [](float v) { return (A_u_char)std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f); };
+                PF_Pixel8* p = (PF_Pixel8*)row;
+                for (int x = 0; x < w; ++x, i += 4) p[x].red = q(i[0]), p[x].green = q(i[1]), p[x].blue = q(i[2]), p[x].alpha = q(i[3]);
+            }
+        }
+    });
+}
+
+int popup(PF_ParamDef* params[], int index, int def) { return index >= 0 ? params[index]->u.pd.value - 1 : def; }
+
+bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
+    using Clock = std::chrono::steady_clock;
+    auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const auto t0 = Clock::now();
+    const EffectManifest* fx = manifest(slot);
+    const PF_EffectWorld& src = params[0]->u.ld;
+    const int w = src.width, h = src.height;
+    if (!fx || !src.data || w < 8 || h < 8 || output->width != w || output->height != h) return false;
+    const size_t index = (size_t)gIndex[slot];
+    const Layout l = layout(slot);
+    const int cls = std::clamp(popup(params, l.cls, fx->defaultClass), 0, std::max(0, (int)fx->classes.size() - 1));
+    const int view = popup(params, l.view, fx->defaultView == EffectManifest::View::Alpha ? 1 : 0);
+    const bool linear = popup(params, l.colour, 0) == 1;
+    const int smooth = std::clamp(popup(params, l.smooth, 0), 0, 2);
+    const double step = std::max<A_long>(1, in_data->time_step);
+    auto frameOf = [&](A_long t) { return t / step; };  // layer time in frames, the cache's time
+
+    std::vector<float> rgba;
+    toFloat(src, rgba);
+    auto rows = [](const std::vector<float>& b, int w) { return [&b, w](int y) { return &b[(size_t)y * w * 4]; }; };
+    engine::FrameInfo center;
+    // instance 0: AE has no stable per-instance id in the classic path; the cache's source
+    // thumbnail check keeps results from different layers apart.
+    if (!engine::computeFrame(index, 0, frameOf(in_data->current_time), rows(rgba, w), w, h, linear, cls, center)) return false;
+
+    std::vector<engine::FrameInfo> nb;
+    std::vector<int> offsets;
+    nb.reserve(4);
+    int runs = 0;
+    for (int k = -smooth; k <= smooth; ++k) {
+        const A_long t = in_data->current_time + k * in_data->time_step;
+        if (k == 0 || t < 0 || (in_data->total_time > 0 && t >= in_data->total_time)) continue;
+        PF_ParamDef p;
+        AEFX_CLR_STRUCT(p);
+        if (PF_CHECKOUT_PARAM(in_data, 0, t, in_data->time_step, in_data->time_scale, &p) != PF_Err_NONE) continue;
+        const PF_EffectWorld& n = p.u.ld;
+        if (n.data && n.width == w && n.height == h) {
+            std::vector<float> nrgba;
+            toFloat(n, nrgba);
+            engine::FrameInfo fi;
+            if (engine::computeFrame(index, 0, frameOf(t), rows(nrgba, w), w, h, linear, cls, fi)) {
+                runs += fi.cached ? 0 : 1;
+                nb.push_back(std::move(fi));
+                offsets.push_back(k);
+            }
+        }
+        PF_CHECKIN_PARAM(in_data, &p);
+    }
+    std::vector<std::pair<const engine::FrameInfo*, int>> samples;
+    for (size_t i = 0; i < nb.size(); ++i) samples.push_back({&nb[i], offsets[i]});
+    std::vector<float> res, out((size_t)w * h * 4);
+    engine::finish(center, samples, smooth, w, h, res);
+    processing::writeResult(res, w, h, 0, w, 0, h, *fx, view, linear, [&](int x, int y) { return &rgba[((size_t)y * w + x) * 4]; },
+                            [&](int x, int y) { return &out[((size_t)y * w + x) * 4]; });
+    fromFloat(out, *output);
+
+    if ((!center.cached && (center.frame <= 10 || center.frame % 100 == 0)) || engine::traceOn()) {
+        char buf[400];
+        size_t hits = 0, misses = 0, bytes = 0;
+        engine::cacheStats(hits, misses, bytes);
+        snprintf(buf, sizeof(buf),
+                 "%s [%s] t=%.0f: %dx%d %d-bit %s, model %dx%d | inference %.1f ms | smoothing %d (%zu neighbours, %d run) | total %.1f ms | "
+                 "cache %zu hits %zu misses %.0f MB",
+                 fx->id.c_str(), in_data->appl_id == 'PrMr' ? "Premiere" : "AE", frameOf(in_data->current_time), w, h,
+                 PF_WORLD_IS_DEEP(&src) ? 16 : 8, center.cached ? "cached" : ("via " + center.provider).c_str(), center.mw, center.mh,
+                 center.tInf, smooth, nb.size(), runs, msSince(t0), hits, misses, bytes / 1048576.0);
+        log(buf);
+    }
+    return true;
+}
+
+PF_Err render(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
+    if (renderEffect(in_data, params, output, slot)) return PF_Err_NONE;
+    return PF_COPY(&params[0]->u.ld, output, nullptr, nullptr);  // pass-through on any failure
+}
+
+PF_Err effectMain(int slot, PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[], PF_LayerDef* output) {
+    try {
+        switch (cmd) {
+            case PF_Cmd_ABOUT: return about(in_data, out_data, slot);
+            case PF_Cmd_GLOBAL_SETUP: return globalSetup(out_data, slot);
+            case PF_Cmd_PARAMS_SETUP: return paramsSetup(in_data, out_data, slot);
+            case PF_Cmd_RENDER: return render(in_data, params, output, slot);
+            default: return PF_Err_NONE;
+        }
+    } catch (const std::exception& e) {
+        log(std::string("AE EXCEPTION in command ") + std::to_string(cmd) + ": " + e.what());
+    } catch (...) {
+        log("AE UNKNOWN EXCEPTION in command " + std::to_string(cmd));
+    }
+    if (cmd == PF_Cmd_RENDER && params && params[0] && output) return PF_COPY(&params[0]->u.ld, output, nullptr, nullptr);
+    return PF_Err_INTERNAL_STRUCT_DAMAGED;
+}
+
+}  // namespace
+
+#define ONNXFX_ENTRY(NAME, SLOT)                                                                                            \
+    extern "C" DllExport PF_Err NAME(PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[],          \
+                                     PF_LayerDef* output, void* extra) {                                                   \
+        return effectMain(SLOT, cmd, in_data, out_data, params, output);                                                   \
+    }
+ONNXFX_ENTRY(EntryDepth, 0)
+ONNXFX_ENTRY(EntryMatte, 1)
+ONNXFX_ENTRY(EntrySelfie, 2)
+
+extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
+                                                     SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,
+                                                     const char* inHostVersion) {
+    PF_Err result = PF_Err_INVALID_CALLBACK;
+    for (const Slot& s : kSlots) {
+        PF_REGISTER_EFFECT_EXT2(inPtr, inPluginDataCallBackPtr, s.name, s.matchName, "OnnxFX", AE_RESERVED_INFO, s.entry,
+                                "https://github.com/VFXING/OnnxFX");
+        if (result != PF_Err_NONE) return result;
+    }
+    return result;
+}
