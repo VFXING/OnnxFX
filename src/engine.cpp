@@ -1,0 +1,238 @@
+// Host-independent part of OnnxFX (see engine.h). Moved out of the OpenFX plug-in unchanged.
+#include "engine.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <mutex>
+
+#include "log.h"
+#include "ort_loader.h"
+#include "processing.h"
+
+namespace onnxfx::engine {
+
+std::wstring pluginDir() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&pluginDir), &self);
+    wchar_t p[MAX_PATH * 2] = {};
+    GetModuleFileNameW(self, p, (DWORD)std::size(p));
+    std::wstring s = p;
+    return s.substr(0, s.find_last_of(L"\\/"));
+}
+
+std::string env(const char* name, const char* def) {
+    char buf[256];
+    DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+    return (n > 0 && n < sizeof(buf)) ? std::string(buf, n) : std::string(def);
+}
+
+bool traceOn() {
+    static const bool on = env("ONNXFX_TRACE", "0") == "1";
+    return on;
+}
+
+namespace {
+
+std::vector<EffectManifest> gEffects;
+
+std::mutex gOrtMutex;  // guards everything in this section
+bool gRuntimeTried = false, gRuntimeReady = false;
+OrtRuntime gOrt;
+DmlDevice gDml;
+bool gDmlTried = false;
+
+struct EffectState {
+    OnnxModel* model = nullptr;  // intentionally never deleted at process exit
+    int mw = 0, mh = 0;
+    bool gpuFailed = false, failed = false;
+    int frames = 0;
+};
+std::vector<EffectState> gStates;
+
+// Model results, shared by all effects (own lock). ONNXFX_CACHE_MB, default 512.
+temporal::ResultCache gCache((size_t)std::clamp(std::stoll(env("ONNXFX_CACHE_MB", "512")), 0LL, 65536LL) << 20);
+
+
+bool ensureRuntime() {
+    if (gRuntimeTried) return gRuntimeReady;
+    gRuntimeTried = true;
+    log("first render: loading private ONNX Runtime");
+    log("before load, host copy -> " + describeHostOrt());
+    log("before load, C++ runtime -> " + describeModule(L"msvcp140.dll"));
+    std::string err;
+    if (!loadOrt(pluginDir() + L"\\onnxfx_ort.dll", gOrt, err)) {
+        log("ORT LOAD FAILED: " + err);
+        return false;
+    }
+    log("private ORT loaded: version " + gOrt.version + " from " + narrow(gOrt.loadedPath));
+    gRuntimeReady = true;
+    return true;
+}
+
+// One DirectML device per process, created from our renamed copy (see createDmlDevice).
+bool ensureDml() {
+    if (gDmlTried) return gDml.dmlDevice != nullptr;
+    gDmlTried = true;
+    log("adapters: " + describeAdapters());
+    log("before device, " + describeModule(L"DirectML.dll"));
+    std::string err;
+    const int adapter = std::stoi(env("ONNXFX_DEVICE", std::to_string(bestAdapterIndex()).c_str()));
+    if (adapter < 0) {
+        log("no hardware GPU found: using the CPU");
+        return false;
+    }
+    if (createDmlDevice(pluginDir() + L"\\onnxfx_dml.dll", adapter, gDml, err)) log(gDml.description);
+    else log("OWN DIRECTML DEVICE FAILED: " + err);
+    return gDml.dmlDevice != nullptr;
+}
+
+// A session per effect, built for the exact input size: fixed shapes make DirectML several times
+// faster (depth model: ~240 -> ~60 ms per 1080p frame). Rebuilt only when the size changes.
+OnnxModel* ensureModel(size_t index, int mw, int mh) {
+    const EffectManifest& fx = gEffects[index];
+    EffectState& st = gStates[index];
+    if (st.model && st.mw == mw && st.mh == mh) return st.model;
+    if (st.failed || !ensureRuntime()) return nullptr;
+    delete st.model;
+    st.model = nullptr;
+
+    OpenOptions opt;
+    if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
+    const std::string size = std::to_string(mw) + "x" + std::to_string(mh);
+    std::string err;
+    if (env("ONNXFX_EP", "dml") == "dml" && !st.gpuFailed && ensureDml()) {
+        opt.directML = true;
+        opt.dmlDevice = gDml.dmlDevice;
+        opt.dmlQueue = gDml.queue;
+        auto* m = new OnnxModel();
+        const auto t0 = std::chrono::steady_clock::now();
+        if (m->open(gOrt, fx.modelGpu, opt, err)) {
+            log(fx.id + ": " + narrow(fx.modelGpu.substr(fx.modelGpu.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
+                m->provider() + " in " +
+                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
+            st.model = m, st.mw = mw, st.mh = mh;
+            return m;
+        }
+        log(fx.id + ": GPU OPEN FAILED (falling back to CPU): " + err);
+        st.gpuFailed = true;
+        delete m;
+    }
+    opt.directML = false;
+    opt.dmlDevice = opt.dmlQueue = nullptr;
+    auto* m = new OnnxModel();
+    if (!m->open(gOrt, fx.modelCpu, opt, err)) {
+        log(fx.id + ": MODEL OPEN FAILED, passing frames through: " + err);
+        st.failed = true;
+        delete m;
+        return nullptr;
+    }
+    log(fx.id + ": " + narrow(fx.modelCpu.substr(fx.modelCpu.find_last_of(L"\\") + 1)) + " " + size + " opened on CPU");
+    st.model = m, st.mw = mw, st.mh = mh;
+    return m;
+}
+
+}  // namespace
+
+void setEffects(std::vector<EffectManifest> effects) {
+    std::lock_guard<std::mutex> lock(gOrtMutex);
+    gEffects = std::move(effects);
+    gStates.resize(gEffects.size());
+}
+
+const std::vector<EffectManifest>& effects() { return gEffects; }
+
+bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& rowTop, int w, int h, bool linear, int cls,
+                  FrameInfo& fi) {
+    using Clock = std::chrono::steady_clock;
+    auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const EffectManifest& fx = gEffects[index];
+    EffectManifest sized = fx;
+    if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
+        sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
+    modelInputSize(sized, w, h, fi.mw, fi.mh);
+
+    auto t0 = Clock::now();
+    uint64_t key = temporal::mixKey(index, instance);
+    for (uint64_t v : {(uint64_t)std::llround(time * 1000), (uint64_t)cls, (uint64_t)fi.mw, (uint64_t)fi.mh, (uint64_t)w, (uint64_t)h,
+                       (uint64_t)linear})
+        key = temporal::mixKey(key, v);
+    std::vector<float> thumb;
+    temporal::thumbnail(rowTop, w, h, thumb);
+    float meanDiff = 0, maxDiff = 0;
+    auto lookup = [&](std::shared_ptr<const temporal::FrameResult> r) {
+        if (!r) return false;
+        if (temporal::sameFrame(r->thumb, thumb, meanDiff, maxDiff)) {
+            fi.result = std::move(r);
+            fi.cached = true;
+            return true;
+        }
+        if (traceOn()) {
+            char buf[200];
+            snprintf(buf, sizeof(buf), "%s t=%.0f: cached result rejected, source changed (thumbnail mean diff %.4f, max %.4f)",
+                     fx.id.c_str(), time, meanDiff, maxDiff);
+            log(buf);
+        }
+        return false;
+    };
+    const bool hit = lookup(gCache.get(key));
+    fi.tPre = msSince(t0);
+    if (hit) return true;
+
+    std::vector<float> tensor, raw;
+    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
+    std::vector<int64_t> shape;
+    std::string err;
+    {
+        const auto tw = Clock::now();
+        std::lock_guard<std::mutex> lock(gOrtMutex);
+        fi.tWait = msSince(tw);
+        if (lookup(gCache.peek(key))) return true;  // another render thread computed it while we waited
+        OnnxModel* m = ensureModel(index, fi.mw, fi.mh);
+        if (!m) return false;
+        fi.provider = m->provider();
+        auto t1 = Clock::now();
+        if (!m->runRaw(tensor.data(), fx.inputShape(fi.mw, fi.mh), raw, shape, err)) {
+            log(fx.id + ": RUN FAILED: " + err);
+            return false;
+        }
+        fi.tInf = msSince(t1);
+        fi.frame = ++gStates[index].frames;
+        // Stored before the lock is released, so a thread waiting for the same frame finds it.
+        auto t2 = Clock::now();
+        auto r = std::make_shared<temporal::FrameResult>();
+        if (!processing::modelResult(raw, shape, fx, cls, r->ow, r->oh, r->chans, err)) {
+            log(fx.id + ": OUTPUT MISMATCH: " + err);
+            return false;
+        }
+        r->planes = std::move(raw);
+        temporal::lumaGuide(rowTop, w, h, r->ow, r->oh, r->guide);
+        r->thumb = std::move(thumb);
+        fi.tPost = msSince(t2);
+        gCache.put(key, r);
+        fi.result = std::move(r);
+    }
+    return true;
+}
+
+
+void finish(const FrameInfo& center, const std::vector<std::pair<const FrameInfo*, int>>& neighbours, int radius, int w, int h,
+            std::vector<float>& out) {
+    const temporal::FrameResult& c = *center.result;
+    if (neighbours.empty() || radius <= 0) {
+        processing::resizeResult(c.planes, c.ow, c.oh, c.chans, w, h, out);
+        return;
+    }
+    std::vector<temporal::Sample> samples{{center.result.get(), 0}};
+    for (const auto& [fi, k] : neighbours) samples.push_back({fi->result.get(), k});
+    std::vector<float> blended;
+    temporal::blend(samples, radius, kSmoothSigma, blended);
+    processing::resizeResult(blended, c.ow, c.oh, c.chans, w, h, out);
+}
+
+void cacheStats(size_t& hits, size_t& misses, size_t& bytes) { gCache.stats(hits, misses, bytes); }
+
+}  // namespace onnxfx::engine

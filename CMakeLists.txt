@@ -16,7 +16,7 @@ endif()
 add_compile_definitions(WIN32 WIN64 NOMINMAX UNICODE _UNICODE)
 
 # Shared core: private ORT loader, manifests, log. No link against onnxruntime.lib on purpose.
-add_library(onnxfx_core STATIC src/ort_loader.cpp src/manifest.cpp src/log.cpp)
+add_library(onnxfx_core STATIC src/ort_loader.cpp src/manifest.cpp src/log.cpp src/engine.cpp)
 target_include_directories(onnxfx_core PUBLIC src "${ORT_DIR}/include")
 
 # OpenFX plug-in
