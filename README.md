@@ -118,6 +118,17 @@ with every field explained, is in [docs/manifest.md](docs/manifest.md).
 2. Confirm that hosts pick up new effect folders without reinstalling the plug-in.
 3. More models with different jobs, such as stylisation and denoising.
 
+## Install
+
+Releases come as an installer (`OnnxFX-<version>-win64-setup.exe`) and as a zip of the bundle.
+The installer asks for administrator rights, puts `OnnxFX.ofx.bundle` in
+`C:\Program Files\Common Files\OFX\Plugins` and touches nothing else there. Restart your host
+afterwards. It is not code-signed yet, so Windows SmartScreen warns before it runs.
+Uninstalling removes the bundle and leaves your own effects in `%APPDATA%\OnnxFX\effects`.
+
+To build the release yourself: `scripts\package.ps1 -Version 0.1.0` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
+It ships the Depth, Person Matte and Selfie Parts effects with their licence texts; Probe stays a test effect.
+
 ## Build from source
 
 You need Windows 10 or 11 (x64), Visual Studio 2022 with *Desktop development with C++*, and Python 3
