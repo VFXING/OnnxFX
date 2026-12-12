@@ -5,8 +5,12 @@
 // of order (DaVinci Resolve does both), so anything that remembers "the previous render" would
 // give different pictures in playback, scrubbing and export.
 //
-// Each frame's model result is cached under a hash of the model's input tensor, so neighbours
-// already computed (and repeated render calls for the same frame) cost no inference.
+// Each frame's model result is cached under (effect instance, frame time, settings), together with
+// a small thumbnail of the source frame. A cached result is used only if the source frame's
+// thumbnail still matches, so an upstream change (a grade, another clip) runs the model again.
+// The match has a tolerance because hosts do not always return bit-identical pixels for the same
+// frame: DaVinci Resolve 20.1 gave slightly different pixels for a frame fetched as a neighbour and
+// the same frame fetched again later, so an exact hash of the input missed most of the time.
 #pragma once
 
 #include <algorithm>
@@ -24,26 +28,15 @@ namespace onnxfx::temporal {
 
 // One frame's result at the model's output size (see processing::modelResult).
 // guide: the source frame's luma at the same size (see lumaGuide), for smoothing.
+// thumb: the source frame's luma at kThumb x kThumb, to check that a cached result still fits.
 struct FrameResult {
-    std::vector<float> planes, guide;
+    std::vector<float> planes, guide, thumb;
     int ow = 0, oh = 0, chans = 0;
-    size_t bytes() const { return (planes.size() + guide.size()) * sizeof(float); }
+    size_t bytes() const { return (planes.size() + guide.size() + thumb.size()) * sizeof(float); }
 };
 
-// 64-bit hash of the tensor contents and a seed (effect, class, input size...). Four lanes of
-// FNV-style mixing over 32-bit words, so it runs at memory speed.
-inline uint64_t hashTensor(const std::vector<float>& v, uint64_t seed) {
-    const uint32_t* p = reinterpret_cast<const uint32_t*>(v.data());
-    const size_t n = v.size();
-    uint64_t lane[4] = {0xcbf29ce484222325ull ^ seed, 0x84222325cbf29ce4ull, 0x9e3779b97f4a7c15ull, 0xc2b2ae3d27d4eb4full ^ n};
-    size_t i = 0;
-    for (; i + 4 <= n; i += 4)
-        for (int k = 0; k < 4; ++k) lane[k] = (lane[k] ^ p[i + k]) * 0x100000001b3ull;
-    for (; i < n; ++i) lane[0] = (lane[0] ^ p[i]) * 0x100000001b3ull;
-    uint64_t h = seed;
-    for (uint64_t l : lane) { h ^= l + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); }
-    return h;
-}
+constexpr int kThumb = 48;
+constexpr float kThumbMeanTol = 0.003f, kThumbMaxTol = 0.03f;  // luma, 0..1
 
 inline uint64_t mixKey(uint64_t h, uint64_t v) { return (h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2))) * 0xff51afd7ed558ccdull; }
 
@@ -127,6 +120,47 @@ void lumaGuide(RowFn rowRGBA, int w, int h, int gw, int gh, std::vector<float>& 
             for (int gx = 0; gx < gw; ++gx) g[(size_t)gy * gw + gx] = cnt[gx] ? (float)(acc[gx] / cnt[gx]) : 0.0f;
         }
     }, 4);
+}
+
+// Thumbnail of a source frame (see FrameResult::thumb): the luma of every second pixel of every
+// second row, averaged into kThumb x kThumb cells. It only has to tell frames apart, so a quarter of
+// the pixels is enough.
+template <class RowFn>
+void thumbnail(RowFn rowRGBA, int w, int h, std::vector<float>& t) {
+    t.assign((size_t)kThumb * kThumb, 0.0f);
+    processing::parallelFor(kThumb, [&](int b, int e) {
+        for (int gy = b; gy < e; ++gy) {
+            const int y0 = (int)((int64_t)gy * h / kThumb), y1 = std::max(y0 + 1, (int)((int64_t)(gy + 1) * h / kThumb));
+            for (int gx = 0; gx < kThumb; ++gx) {
+                const int x0 = (int)((int64_t)gx * w / kThumb), x1 = std::max(x0 + 1, (int)((int64_t)(gx + 1) * w / kThumb));
+                double s = 0;
+                int n = 0;
+                for (int y = y0; y < std::min(y1, h); y += 2) {
+                    const float* r = rowRGBA(y);
+                    for (int x = x0; x < std::min(x1, w); x += 2, ++n) {
+                        const float* p = r + (size_t)x * 4;
+                        s += 0.2126f * std::clamp(p[0], 0.0f, 1.0f) + 0.7152f * std::clamp(p[1], 0.0f, 1.0f) + 0.0722f * std::clamp(p[2], 0.0f, 1.0f);
+                    }
+                }
+                t[(size_t)gy * kThumb + gx] = n ? (float)(s / n) : 0.0f;
+            }
+        }
+    }, 2);
+}
+
+// True if two thumbnails show the same frame. meanDiff/maxDiff report how far apart they are.
+inline bool sameFrame(const std::vector<float>& a, const std::vector<float>& b, float& meanDiff, float& maxDiff) {
+    meanDiff = maxDiff = 1.0f;
+    if (a.size() != b.size() || a.empty()) return false;
+    double sum = 0;
+    float mx = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const float d = std::fabs(a[i] - b[i]);
+        sum += d;
+        mx = std::max(mx, d);
+    }
+    meanDiff = (float)(sum / a.size()), maxDiff = mx;
+    return meanDiff <= kThumbMeanTol && maxDiff <= kThumbMaxTol;
 }
 
 // One input to blend(): a frame's result and its offset from the frame being rendered (0 = that frame).

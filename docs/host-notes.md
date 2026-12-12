@@ -30,6 +30,27 @@ tested in-process).
 Resolve hands the plug-in float RGBA with rows bottom-up (OpenFX convention). Most models want
 top-down rows, so flip when building the input tensor and when writing the result.
 
+### Neighbouring frames on clips with another frame rate
+
+Temporal smoothing asks for the frames around the one being rendered (`GetFramesNeeded`, then
+`clipGetImage` at t-2 .. t+2). Measured in Resolve 20.1 with a 59.94 fps clip on a 25 fps timeline:
+the image Resolve returns for t+1 is not the frame it renders at t+1. Compared by 8x8 luma
+fingerprints over 103 exported frames, the fetch for t+2 matched the frame rendered at t+1, and t+1
+mostly matched t itself: the offsets are applied in the clip's own frames (1/60 s), not timeline
+frames, although the clip reports 25 fps and a 25 fps frame range. With a 25 fps clip on the same
+timeline every neighbour matched, and an export ran the model 0.99 times per frame.
+
+So OnnxFX does not assume that a time identifies a picture: cached results are keyed by effect
+instance and time but used only if a 48x48 thumbnail of the source still matches (mean luma
+difference at most 0.003, largest at most 0.03). An exact hash of the model input was tried first
+and missed even when the frame was right, because the returned pixels differed slightly.
+
+### Render flags
+
+Resolve 20.1 sets none of `kOfxImageEffectPropSequentialRenderStatus`,
+`kOfxImageEffectPropInteractiveRenderStatus` and `kOfxImageEffectPropRenderQualityDraft` in the
+render action, so an effect cannot tell playback from export.
+
 ### Plug-in cache
 
 Resolve records scan results in

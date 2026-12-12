@@ -104,18 +104,22 @@ int wmain(int argc, wchar_t** argv) {
         int runs = 0;
         double total = 0;
         auto compute = [&](int t) -> std::shared_ptr<const temporal::FrameResult> {
+            uint64_t key = temporal::mixKey(0, (uint64_t)t);
+            for (uint64_t v : {(uint64_t)cls, (uint64_t)mw, (uint64_t)mh, (uint64_t)linear}) key = temporal::mixKey(key, v);
+            std::vector<float> thumb;
+            temporal::thumbnail(frameRows(t), w, h, thumb);
+            float meanDiff, maxDiff;
+            if (auto hit = cache.get(key); hit && temporal::sameFrame(hit->thumb, thumb, meanDiff, maxDiff)) return hit;
             std::vector<float> tensor, raw;
             std::vector<int64_t> shape;
             processing::toTensor(frameRows(t), w, h, mw, mh, fx, tensor, linear);
-            uint64_t key = temporal::hashTensor(tensor, 0);
-            for (uint64_t v : {(uint64_t)cls, (uint64_t)mw, (uint64_t)mh, (uint64_t)linear}) key = temporal::mixKey(key, v);
-            if (auto hit = cache.get(key)) return hit;
             if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); exit(1); }
             ++runs;
             auto res = std::make_shared<temporal::FrameResult>();
             if (!processing::modelResult(raw, shape, fx, cls, res->ow, res->oh, res->chans, err)) { printf("FAIL: output: %s\n", err.c_str()); exit(1); }
             res->planes = std::move(raw);
             temporal::lumaGuide(frameRows(t), w, h, res->ow, res->oh, res->guide);
+            res->thumb = std::move(thumb);
             cache.put(key, res);
             return res;
         };
