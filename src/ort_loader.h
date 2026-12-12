@@ -40,7 +40,8 @@ std::string describeHostOrt();
 
 // Lists DXGI adapters (index: name, dedicated VRAM) for choosing the DirectML device.
 std::string describeAdapters();
-// DXGI index of the adapter with the most dedicated VRAM (the discrete GPU on most PCs).
+// DXGI index of the hardware adapter with the most dedicated VRAM (the discrete GPU on most PCs),
+// or -1 if there is no hardware adapter (then use the CPU, not the software adapter).
 int bestAdapterIndex();
 
 struct OpenOptions {

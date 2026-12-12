@@ -183,6 +183,10 @@ bool ensureDml() {
     log("before device, " + describeModule(L"DirectML.dll"));
     std::string err;
     const int adapter = std::stoi(env("ONNXFX_DEVICE", std::to_string(bestAdapterIndex()).c_str()));
+    if (adapter < 0) {
+        log("no hardware GPU found: using the CPU");
+        return false;
+    }
     if (createDmlDevice(pluginDir() + L"\\onnxfx_dml.dll", adapter, gDml, err)) log(gDml.description);
     else log("OWN DIRECTML DEVICE FAILED: " + err);
     return gDml.dmlDevice != nullptr;
