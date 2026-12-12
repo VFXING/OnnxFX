@@ -114,9 +114,11 @@ with every field explained, is in [docs/manifest.md](docs/manifest.md).
 
 ## Next
 
-1. A downloadable release, so you do not need to build from source.
-2. Confirm that hosts pick up new effect folders without reinstalling the plug-in.
-3. More models with different jobs, such as stylisation and denoising.
+1. The first downloadable release (v0.1): the installer is built and tested per user; it still
+   needs testing in DaVinci Resolve, including temporal smoothing during playback.
+2. Fusion Studio, and AMD and Intel GPUs: not tested yet.
+3. Confirm that hosts pick up new effect folders without reinstalling the plug-in.
+4. More models with different jobs, such as stylisation and denoising.
 
 ## Install
 
