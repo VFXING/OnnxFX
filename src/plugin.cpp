@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -45,6 +46,7 @@ namespace {
 
 constexpr size_t kMaxEffects = 64;  // one entry-point trampoline per effect
 const char* const kViewParam = "view";
+const char* const kColourParam = "colour";  // 0 = display-encoded input, 1 = linear-light input
 
 OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gProp = nullptr;
@@ -71,6 +73,14 @@ std::string hostName() {
     char* name = nullptr;
     if (gHost && gProp && gProp->propGetString(gHost->host, kOfxPropName, 0, &name) == kOfxStatOK && name) return name;
     return "?";
+}
+
+// Hosts whose float images are linear light by default. Others (Resolve, Fusion, Vegas) pass
+// display-encoded values, which is what the models expect.
+bool hostIsLinear() {
+    std::string n = hostName();
+    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return n.find("natron") != std::string::npos || n.find("nuke") != std::string::npos;
 }
 
 // ---------------------------------------------------------------- effect discovery (scan time)
@@ -238,6 +248,15 @@ void copyWindow(const Image& src, const Image& dst, const OfxRectI& w) {
         for (int x = w.x1; x < w.x2; ++x) std::copy_n(pixel(src, x, y), 4, pixel(dst, x, y));
 }
 
+int choiceParam(OfxImageEffectHandle effect, OfxTime time, const char* name, int def) {
+    int v = def;
+    OfxParamSetHandle ps = nullptr;
+    OfxParamHandle ph = nullptr;
+    if (gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK && gParam->paramGetHandle(ps, name, &ph, nullptr) == kOfxStatOK)
+        gParam->paramGetValueAtTime(ph, time, &v);
+    return v;
+}
+
 int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& fx) {
     int v = fx.defaultView == EffectManifest::View::Alpha ? 1 : 0;
     OfxParamSetHandle ps = nullptr;
@@ -249,7 +268,10 @@ int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& f
 }
 
 // Whole source frame -> model -> result written into the render window.
-bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view) {
+// linear: the host's pixels are linear light (Input colour = Linear). The model still sees
+// display-encoded pixels, and RGB results are decoded back to linear. Single-channel results
+// (depth, mattes) are data, not colours, and are written unchanged.
+bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRectI& win, int view, bool linear) {
     using Clock = std::chrono::steady_clock;
     auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     const EffectManifest& fx = gEffects[index];
@@ -273,7 +295,7 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
         if (!m) return false;
         provider = m->provider();
         auto t0 = Clock::now();
-        processing::toTensor(rowTop, w, h, mw, mh, fx, tensor);
+        processing::toTensor(rowTop, w, h, mw, mh, fx, tensor, linear);
         tPre = msSince(t0);
         auto t1 = Clock::now();
         if (!m->runRaw(tensor.data(), {1, 3, mh, mw}, raw, shape, err)) {
@@ -297,6 +319,7 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
             float* d = pixel(dst, x, y);
             if (fx.outChannels == 3) {
                 d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
+                if (linear) d[0] = processing::srgbDecode(d[0]), d[1] = processing::srgbDecode(d[1]), d[2] = processing::srgbDecode(d[2]);
             } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
                 const float a = out[i];
                 d[0] = s[0] * a, d[1] = s[1] * a, d[2] = s[2] * a, d[3] = s[3] * a;
@@ -308,8 +331,8 @@ bool renderEffect(size_t index, const Image& src, const Image& dst, const OfxRec
     }
     if (frame <= 10 || frame % 100 == 0) {
         char buf[320];
-        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
-                 fx.id.c_str(), frame, w, h, provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
+        snprintf(buf, sizeof(buf), "%s frame %d: %dx%d %s via %s, model %dx%d | pre %.1f ms, inference %.1f ms, post %.1f ms",
+                 fx.id.c_str(), frame, w, h, linear ? "linear" : "display", provider.c_str(), mw, mh, tPre, tInf, msSince(t2));
         log(buf);
     }
     return true;
@@ -332,7 +355,8 @@ OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle
     } else {
         win.x1 = std::max(win.x1, src.bounds.x1), win.x2 = std::min(win.x2, src.bounds.x2);
         win.y1 = std::max(win.y1, src.bounds.y1), win.y2 = std::min(win.y2, src.bounds.y2);
-        if (win.x2 > win.x1 && win.y2 > win.y1 && !renderEffect(index, src, dst, win, viewParam(effect, time, gEffects[index])))
+        if (win.x2 > win.x1 && win.y2 > win.y1 && !renderEffect(index, src, dst, win, viewParam(effect, time, gEffects[index]),
+                                                                 choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1))
             copyWindow(src, dst, win);  // pass-through on any failure
     }
     if (src.handle) gFx->clipReleaseImage(src.handle);
@@ -372,6 +396,17 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
         gProp->propSetString(props, kOfxParamPropChoiceOption, 0, "Grey");
         gProp->propSetString(props, kOfxParamPropChoiceOption, 1, "Cut-out (alpha)");
         gProp->propSetInt(props, kOfxParamPropDefault, 0, fx.defaultView == EffectManifest::View::Alpha ? 1 : 0);
+        gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    }
+    if (gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK) &&
+        gParam->paramDefine(params, kOfxParamTypeChoice, kColourParam, &props) == kOfxStatOK) {
+        gProp->propSetString(props, kOfxPropLabel, 0, "Input colour");
+        gProp->propSetString(props, kOfxParamPropHint, 0,
+                             "How the host passes pixels. Display: sRGB / Rec.709 encoded (DaVinci Resolve). "
+                             "Linear: linear light (Natron, Nuke). The model always sees display-encoded pixels.");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 0, "Display (sRGB / Rec.709)");
+        gProp->propSetString(props, kOfxParamPropChoiceOption, 1, "Linear");
+        gProp->propSetInt(props, kOfxParamPropDefault, 0, hostIsLinear() ? 1 : 0);
         gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
     return kOfxStatOK;

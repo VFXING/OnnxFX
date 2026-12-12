@@ -9,9 +9,30 @@
 
 namespace onnxfx::processing {
 
+// sRGB transfer curve, via lookup tables (a pow() per pixel costs ~10 ms per 1080p frame).
+// Hosts such as Natron and Nuke hand effects linear-light pixels; the models were trained on
+// display-encoded images, so linear input is encoded before inference and RGB results decoded after.
+inline float srgbEncodeExact(float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f; }
+inline float srgbDecodeExact(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+struct Curve {
+    static constexpr int N = 4096;
+    float t[N + 1];
+    template <class F> explicit Curve(F f) { for (int i = 0; i <= N; ++i) t[i] = f((float)i / N); }
+    float operator()(float v) const {  // v outside 0..1 is clamped
+        const float f = std::clamp(v, 0.0f, 1.0f) * N;
+        const int i = std::min((int)f, N - 1);
+        return t[i] + (t[i + 1] - t[i]) * (f - i);
+    }
+};
+inline float srgbEncode(float v) { static const Curve c(srgbEncodeExact); return c(v); }
+inline float srgbDecode(float v) { static const Curve c(srgbDecodeExact); return c(v); }
+
 // rowRGBA(y) returns a pointer to TOP-DOWN row y of an interleaved float RGBA image (w x h).
+// linearIn: the pixels are linear light and are sRGB-encoded before normalising.
 template <class RowFn>
-void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor) {
+void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor,
+              bool linearIn = false) {
     const size_t plane = (size_t)mw * mh;
     tensor.resize(plane * 3);
     float scale[3], offset[3];  // v * scale + offset == (v - mean) / std
@@ -29,7 +50,8 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
             for (int c = 0; c < 3; ++c) {
                 const float top = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
                 const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
-                const float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
+                float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
+                if (linearIn) v = srgbEncode(v);
                 tensor[c * plane + (size_t)y * mw + x] = v * scale[c] + offset[c];
             }
         }

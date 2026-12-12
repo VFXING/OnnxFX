@@ -103,3 +103,21 @@ per 1080p frame; pinned with `AddFreeDimensionOverrideByName` to the actual inpu
 OnnxFX creates one session per input size and rebuilds it only when the frame size changes.
 
 DirectML also needs `DisableMemPattern` and `ORT_SEQUENTIAL` execution.
+
+## Natron 2.5
+
+Tested with `NatronRenderer` and a Python script (no GUI), Windows 11, 12 December 2026.
+
+- **Linear light.** Natron reads an sRGB file, converts it to linear, and gives effects linear
+  float pixels. Fed straight to the models, that is a much darker image than they were trained on:
+  the person matte lost most of the person and the inverted test image came out washed out.
+  The **Input colour** control fixes this; it defaults to *Linear* when the host's name contains
+  "Natron" or "Nuke". With it, Natron's matte matches the standalone result to within 0.005 on
+  the 0 to 1 scale.
+- **Depth maps and mattes are not converted back.** They are data, so the values Natron writes are
+  the model's own; viewed through an sRGB display transform they look lifted (a grey background
+  instead of black). That is expected.
+- **PNG output from `WriteOIIO` was sometimes corrupt** (`IDAT: CRC error`) in our runs, unrelated
+  to the effect: the same renders written as TIFF were fine. Use TIFF or EXR for tests.
+- No host ONNX Runtime or DirectML is loaded in Natron, so OnnxFX's own copies are the only ones.
+
