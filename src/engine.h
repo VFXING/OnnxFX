@@ -21,6 +21,10 @@ std::string env(const char* name, const char* def);
 // ONNXFX_TRACE=1: detailed per-render logging.
 bool traceOn();
 
+// File names of the private runtime in pluginDir(). Default onnxfx_ort.dll / onnxfx_dml.dll; the
+// Adobe build uses .bin, because Premiere Pro loads every .dll in its plug-in folders while scanning.
+void setRuntimeFiles(const std::wstring& ort, const std::wstring& dml);
+
 // The effects this module offers, set once at scan time; indices are stable afterwards.
 void setEffects(std::vector<EffectManifest> effects);
 const std::vector<EffectManifest>& effects();
