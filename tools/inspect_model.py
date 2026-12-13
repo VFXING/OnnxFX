@@ -7,7 +7,8 @@
 It reads the model's inputs, outputs and last operations, and a Hugging Face
 preprocessor_config.json / config.json next to the model if there is one, then guesses the
 manifest fields. The guesses are marked; check them against the model's documentation, then run
-bench_effect.exe on a real frame. Nothing here runs the model.
+bench_effect.exe on a real frame. When onnxruntime is installed it runs the model once on a blank
+image on the CPU, to learn output shapes the file leaves open (--no-run skips that).
 """
 import argparse
 import json
@@ -39,12 +40,40 @@ def producer_of(graph, name, skip=("Cast", "Identity", "Reshape", "Squeeze", "Un
     return n.op_type if n is not None else "?"
 
 
+NP_TYPES = {TensorProto.FLOAT: "float32", TensorProto.FLOAT16: "float16", TensorProto.DOUBLE: "float64", TensorProto.UINT8: "uint8",
+            TensorProto.INT8: "int8"}
+
+
+def probe_shapes(path, inp, man):
+    """Runs the model once on a blank image of the drafted size; returns the output shapes, or an error text."""
+    try:
+        import numpy as np
+        import onnxruntime as ort
+    except ImportError:
+        return None, "onnxruntime is not installed"
+    r = man["input"].get("resize", {})
+    hh, ww = r.get("height", 512), r.get("width", 512)
+    ch = man["input"].get("channels", 3)
+    shape = [1, hh, ww, ch] if man["input"].get("layout") == "nhwc" else [1, ch, hh, ww]
+    if len(dims(inp)) == 3:
+        shape = shape[1:]
+    try:
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        s = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+        x = np.zeros(shape, NP_TYPES.get(inp.type.tensor_type.elem_type, "float32"))
+        return [list(o.shape) for o in s.run(None, {inp.name: x})], None
+    except Exception as e:  # noqa: BLE001
+        return None, str(e).strip().splitlines()[0][:300]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model")
     ap.add_argument("--write", help="effect folder to create (manifest.json + a copy of the model)")
     ap.add_argument("--id", help="effect id (default: from the folder or file name)")
     ap.add_argument("--label", help="name shown in the host")
+    ap.add_argument("--no-run", action="store_true", help="do not run the model to learn its output shapes")
     a = ap.parse_args()
 
     path = pathlib.Path(a.model)
@@ -110,14 +139,30 @@ def main():
     else:
         notes.append("GUESS: no mean/std found; common values are ImageNet [0.485,0.456,0.406] / [0.229,0.224,0.225] or 0.5 / 0.5")
 
+    names = [n.name for n in g.node if n.name]
+    if len(names) != len(set(names)):
+        problems.append(f"{len(names) - len(set(names))} duplicate node names (some ONNX Runtime builds refuse the file); "
+                        f"fix: python tools/prepare_model.py {path.name} fixed.onnx names")
+
+    # Output shapes the file leaves open (e.g. made by Resize): learn them by running the model once.
+    probed = None
+    if not a.no_run and inp is not None and not problems and g.output and any(not isinstance(x, int) or x <= 0 for x in dims(g.output[0])[1:]):
+        probed, why = probe_shapes(path, inp, man)
+        if probed:
+            notes.append(f"ran the model once on the CPU: output shapes {probed}")
+        else:
+            notes.append(f"could not run the model to learn its output shape: {why}")
+
     # output kind
     out = g.output[0] if g.output else None
     if len(g.output) > 1:
         notes.append(f"{len(g.output)} outputs: using the first; set output.name to choose another")
     if out is not None:
-        d = dims(out)
+        d = probed[0] if probed else dims(out)
         op = producer_of(g, out.name)
         out_nhwc = man["input"].get("layout") == "nhwc" and len(d) == 4
+        if probed and len(d) == 4 and d[-1] in (1, 3) and d[-3] > 3:
+            out_nhwc = True
         ch = d[-1] if out_nhwc else (d[-3] if len(d) >= 3 else 1)
         if not out_nhwc and len(d) >= 3 and d[-1] in (1, 3) and isinstance(d[-3], str):
             notes.append("GUESS: output may be channels last; if so set output.layout nhwc")
@@ -157,8 +202,14 @@ def main():
             man["output"]["layout"] = "nhwc"
 
     ops = {n.op_type for n in g.node}
-    if "DequantizeLinear" in ops and any(i.name for i in g.initializer if i.data_type in (2, 3)):
+    if "QuantizeLinear" in ops:
+        notes.append("quantized activations (QDQ): ONNX Runtime 1.24's DirectML build refuses many such files; "
+                     f"python tools/prepare_model.py {path.name} float.onnx float  makes a float32 model that runs everywhere")
+    elif "DequantizeLinear" in ops and any(i.name for i in g.initializer if i.data_type in (2, 3)):
         notes.append("int8 weights (DequantizeLinear): if the CPU path fails, run tools/prepare_model.py with dequantize,fp16")
+    if {"DynamicQuantizeLinear", "MatMulInteger", "ConvInteger"} & ops:
+        notes.append("dynamically quantized (ConvInteger/MatMulInteger): slower on the GPU than the float model and less accurate; "
+                     "use the float version if there is one")
     if not any(i.data_type == 10 for i in g.initializer) and len(g.initializer) and inp is not None:
         notes.append("float32 weights: tools/convert_fp16.py usually runs 1.5-2x faster on the GPU (compare the output)")
 

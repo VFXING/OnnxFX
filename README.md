@@ -230,6 +230,7 @@ Read once, on the first render. Set them in the same shell before starting the h
   prints timings. Use `--host-ort` and `--host-dml` to load a host's own DLLs first and reproduce its process.
   `--frames N --smooth R [--order shuffle]` renders a sequence with temporal smoothing, as the plug-in does.
 - `build\Release\manifest_test.exe` checks that manifests load and that broken ones are rejected clearly.
+- `tests\model_sweep.py` downloads public ONNX models, drafts their manifests with `inspect_model.py` and runs them on the CPU and the GPU ([results](docs/compatibility.md)).
 - `build\Release\coexist_test.exe` checks that the private runtime loads next to another ONNX Runtime.
 - `tools\make_hero.py` builds a side-by-side source and depth image.
 
