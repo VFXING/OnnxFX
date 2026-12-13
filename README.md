@@ -229,6 +229,25 @@ third_party/    OpenFX headers (BSD-3-Clause), model licences; ONNX Runtime is d
 3. More effects with different jobs, such as denoising, colourisation and upscaling.
 4. macOS, with a Core ML path.
 
+## Help wanted: bring it to more apps
+
+OnnxFX is tested in After Effects, Premiere Pro, Resolve and Natron because those are the apps I have.
+If you use **Nuke, Fusion Studio, Vegas, Flame, Baselight, HitFilm, Blender, TouchDesigner** or any
+other host, you can help, and you don't need to be a C++ developer to start:
+
+- **Try it and report.** The OpenFX bundle may already work in your host. Open an issue with what
+  happened and the log; a report that everything works is useful too.
+- **Port it.** The engine (`src/engine.*`, `src/ort_loader.*`, `src/processing.h`) knows nothing about
+  any host; `src/plugin.cpp` (OpenFX) and `src/ae/ae_plugin.cpp` (Adobe) are thin layers around it. A
+  plug-in for another host API is one more such layer: fork the repository and go.
+- **macOS.** The same design on ONNX Runtime's Core ML execution provider is the biggest
+  missing piece.
+- **Add effects.** Share a manifest for a model with a permissive licence (see
+  [Add your own model](#add-your-own-model)).
+
+Forks, ports and pull requests are all welcome. If you build something on it, open an issue so it can
+be linked here.
+
 ## Contributing
 
 Bug reports with the host, its version, your GPU and the log file are the most useful thing right now;
