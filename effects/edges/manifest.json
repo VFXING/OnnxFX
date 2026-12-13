@@ -1,0 +1,16 @@
+{
+  "id": "edges",
+  "label": "OnnxFX Edges",
+  "description": "Finds the edges in the frame: white lines on black (DexiNed). Cleaner and steadier than a Find Edges filter; textures and noise are mostly ignored.",
+  "license": "MIT",
+  "source": "https://github.com/xavysp/DexiNed (ONNX: https://huggingface.co/opencv/edge_detection_dexined), weights turned to float16 and made size-free by tools/prepare_model.py",
+  "model": "dexined_fp16.onnx",
+  "input": {
+    "resize": { "short_side": 512, "multiple_of": 16 },
+    "range": 255,
+    "channel_order": "bgr",
+    "mean": [103.5, 116.2, 123.6],
+    "dims": { "batch": "", "height": "height", "width": "width" }
+  },
+  "output": { "name": "block_cat", "channels": 1, "normalize": "sigmoid", "view": "grey" }
+}

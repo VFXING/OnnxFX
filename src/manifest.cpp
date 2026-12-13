@@ -160,24 +160,58 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         !getString(root, "source", m.source, err, false))
         return false;
 
-    // model
-    const json::Value* model = need(root, "model", err);
-    if (!model) return false;
-    std::string gpu, cpu;
-    if (model->isString()) gpu = model->s;
-    else if (model->isObject()) {
-        if (!getString(*model, "gpu", gpu, err, true) || !getString(*model, "cpu", cpu, err, false)) return false;
-    } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
-    for (const std::string* f : {&gpu, &cpu}) {
-        if (!safeFileName(*f)) {
-            err = "model file names must be inside the effect folder: \"" + *f + "\"";
+    // model, or variants (several models behind one popup)
+    auto parseModel = [&](const json::Value& model, std::wstring& gpuPath, std::wstring& cpuPath) {
+        std::string gpu, cpu;
+        if (model.isString()) gpu = model.s;
+        else if (model.isObject()) {
+            if (!getString(model, "gpu", gpu, err, true) || !getString(model, "cpu", cpu, err, false)) return false;
+        } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
+        for (const std::string* f : {&gpu, &cpu}) {
+            if (!safeFileName(*f)) {
+                err = "model file names must be inside the effect folder: \"" + *f + "\"";
+                return false;
+            }
+        }
+        gpuPath = m.folder + L"\\" + widen(gpu);
+        cpuPath = cpu.empty() ? gpuPath : m.folder + L"\\" + widen(cpu);
+        for (const std::wstring* p : {&gpuPath, &cpuPath})
+            if (!fileExists(*p)) { err = "model file not found: " + narrow(*p); return false; }
+        return true;
+    };
+    const json::Value* variants = root.find("variants");
+    if (variants) {
+        if (root.find("model")) { err = "use \"model\" or \"variants\", not both"; return false; }
+        const json::Value* list = variants->isObject() ? variants->find("models") : nullptr;
+        if (!list || !list->isArray() || list->a.size() < 2 || list->a.size() > 100) {
+            err = "\"variants\" must be {\"label\": ..., \"models\": [2 to 100 of {\"name\": ..., \"model\": ...}]}";
             return false;
         }
+        if (!getString(*variants, "label", m.variantLabel, err, false)) return false;
+        m.variantLabel = m.variantLabel.substr(0, 32);
+        for (const json::Value& item : list->a) {
+            EffectManifest::Variant v;
+            const json::Value* model = item.isObject() ? item.find("model") : nullptr;
+            if (!model || !getString(item, "name", v.name, err, true)) {
+                if (err.empty()) err = "each variant needs \"name\" and \"model\"";
+                return false;
+            }
+            v.name = v.name.substr(0, 64);
+            if (!parseModel(*model, v.modelGpu, v.modelCpu)) return false;
+            m.variants.push_back(std::move(v));
+        }
+        m.modelGpu = m.variants[0].modelGpu, m.modelCpu = m.variants[0].modelCpu;
+        std::string pick;
+        if (!getString(*variants, "default", pick, err, false)) return false;
+        if (!pick.empty()) {
+            auto it = std::find_if(m.variants.begin(), m.variants.end(), [&](auto& v) { return v.name == pick; });
+            if (it == m.variants.end()) { err = "\"variants.default\" \"" + pick + "\" is not one of the variants"; return false; }
+            m.defaultClass = (int)(it - m.variants.begin());
+        }
+    } else {
+        const json::Value* model = need(root, "model", err);
+        if (!model || !parseModel(*model, m.modelGpu, m.modelCpu)) return false;
     }
-    m.modelGpu = m.folder + L"\\" + widen(gpu);
-    m.modelCpu = cpu.empty() ? m.modelGpu : m.folder + L"\\" + widen(cpu);
-    for (const std::wstring* p : {&m.modelGpu, &m.modelCpu})
-        if (!fileExists(*p)) { err = "model file not found: " + narrow(*p); return false; }
 
     // input
     const json::Value* input = need(root, "input", err);
@@ -224,6 +258,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getFloat(*output, "scale", m.outScale, err) || !getFloat(*output, "offset", m.outOffset, err)) return false;
     if (!getChannelOrder(*output, "output", m.outputBGR, err)) return false;
     if (const json::Value* classes = output->find("classes")) {
+        if (variants) { err = "\"output.classes\" cannot be combined with \"variants\""; return false; }
         if (!parseClasses(*classes, m, err)) return false;
         m.outChannels = (int)m.classes.size();
         if (output->find("channels") || output->find("normalize")) {

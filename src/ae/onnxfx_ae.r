@@ -94,3 +94,68 @@ resource 'PiPL' (16003) {
 	}
 };
 
+resource 'PiPL' (16004) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Object Matte" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryObject" },
+#else
+		CodeMacIntel64 { "EntryObject" },
+		CodeMacARM64 { "EntryObject" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Object Matte" },
+		AE_Reserved_Info { 0 }
+	}
+};
+
+resource 'PiPL' (16005) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Style" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryStyle" },
+#else
+		CodeMacIntel64 { "EntryStyle" },
+		CodeMacARM64 { "EntryStyle" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Style" },
+		AE_Reserved_Info { 0 }
+	}
+};
+
+resource 'PiPL' (16006) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Edges" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryEdges" },
+#else
+		CodeMacIntel64 { "EntryEdges" },
+		CodeMacARM64 { "EntryEdges" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Edges" },
+		AE_Reserved_Info { 0 }
+	}
+};

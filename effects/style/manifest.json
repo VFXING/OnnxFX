@@ -1,0 +1,24 @@
+{
+  "id": "style",
+  "label": "OnnxFX Style",
+  "description": "Repaints the frame in a painting style (fast neural style transfer). The brush size follows the model's working size, set by \"short_side\".",
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style (copies: https://huggingface.co/onnxmodelzoo), made size-free by tools/make_dynamic.py",
+  "variants": {
+    "label": "Style",
+    "default": "Mosaic",
+    "models": [
+      { "name": "Mosaic", "model": "style_mosaic.onnx" },
+      { "name": "Candy", "model": "style_candy.onnx" },
+      { "name": "Rain Princess", "model": "style_rain-princess.onnx" },
+      { "name": "Udnie", "model": "style_udnie.onnx" },
+      { "name": "Pointillism", "model": "style_pointilism.onnx" }
+    ]
+  },
+  "input": {
+    "resize": { "short_side": 720, "multiple_of": 4 },
+    "range": 255,
+    "dims": { "batch": "", "height": "height", "width": "width" }
+  },
+  "output": { "channels": 3, "scale": 0.00392157, "normalize": "clamp" }
+}

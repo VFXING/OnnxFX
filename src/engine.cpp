@@ -47,17 +47,21 @@ OrtRuntime gOrt;
 DmlDevice gDml;
 bool gDmlTried = false;
 
-struct EffectState {
+// One model session (an effect has one, or one per variant).
+struct ModelSlot {
     OnnxModel* model = nullptr;  // intentionally never deleted at process exit
     int mw = 0, mh = 0;
     bool gpuFailed = false, failed = false;
-    int frames = 0;
     // The model's own input size when it declares a fixed one (0 until known). Read without the
     // lock before a frame is prepared; a stale 0 only costs one re-preparation under the lock.
     std::atomic<int> fixedW{0}, fixedH{0};
-    EffectState() = default;
-    EffectState(EffectState&& o) noexcept : model(o.model), mw(o.mw), mh(o.mh), gpuFailed(o.gpuFailed), failed(o.failed), frames(o.frames),
+    ModelSlot() = default;
+    ModelSlot(ModelSlot&& o) noexcept : model(o.model), mw(o.mw), mh(o.mh), gpuFailed(o.gpuFailed), failed(o.failed),
         fixedW(o.fixedW.load()), fixedH(o.fixedH.load()) {}
+};
+struct EffectState {
+    std::vector<ModelSlot> slots;  // one per variant (one without variants); sized by setEffects
+    int frames = 0;
 };
 std::vector<EffectState> gStates;
 
@@ -100,9 +104,10 @@ bool ensureDml() {
 
 // A session per effect, built for the exact input size: fixed shapes make DirectML several times
 // faster (depth model: ~240 -> ~60 ms per 1080p frame). Rebuilt only when the size changes.
-OnnxModel* ensureModel(size_t index, int mw, int mh) {
+OnnxModel* ensureModel(size_t index, int variant, int mw, int mh) {
     const EffectManifest& fx = gEffects[index];
-    EffectState& st = gStates[index];
+    ModelSlot& st = gStates[index].slots[variant];
+    const std::wstring &gpuFile = fx.modelPath(true, variant), &cpuFile = fx.modelPath(false, variant);
     if (st.model && st.mw == mw && st.mh == mh) return st.model;
     if (st.failed || !ensureRuntime()) return nullptr;
     delete st.model;
@@ -119,9 +124,9 @@ OnnxModel* ensureModel(size_t index, int mw, int mh) {
         opt.dmlQueue = gDml.queue;
         auto* m = new OnnxModel();
         const auto t0 = std::chrono::steady_clock::now();
-        if (m->open(gOrt, fx.modelGpu, opt, err)) {
+        if (m->open(gOrt, gpuFile, opt, err)) {
             if (traceOn()) log(fx.id + ": " + m->describe());
-            log(fx.id + ": " + narrow(fx.modelGpu.substr(fx.modelGpu.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
+            log(fx.id + ": " + narrow(gpuFile.substr(gpuFile.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
                 m->provider() + " in " +
                 std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
             st.model = m, st.mw = mw, st.mh = mh;
@@ -134,13 +139,13 @@ OnnxModel* ensureModel(size_t index, int mw, int mh) {
     opt.directML = false;
     opt.dmlDevice = opt.dmlQueue = nullptr;
     auto* m = new OnnxModel();
-    if (!m->open(gOrt, fx.modelCpu, opt, err)) {
+    if (!m->open(gOrt, cpuFile, opt, err)) {
         log(fx.id + ": MODEL OPEN FAILED, passing frames through: " + err);
         st.failed = true;
         delete m;
         return nullptr;
     }
-    log(fx.id + ": " + narrow(fx.modelCpu.substr(fx.modelCpu.find_last_of(L"\\") + 1)) + " " + size + " opened on CPU");
+    log(fx.id + ": " + narrow(cpuFile.substr(cpuFile.find_last_of(L"\\") + 1)) + " " + size + " opened on CPU");
     st.model = m, st.mw = mw, st.mh = mh;
     return m;
 }
@@ -156,6 +161,7 @@ void setEffects(std::vector<EffectManifest> effects) {
     std::lock_guard<std::mutex> lock(gOrtMutex);
     gEffects = std::move(effects);
     gStates.resize(gEffects.size());
+    for (size_t i = 0; i < gEffects.size(); ++i) gStates[i].slots.resize(std::max<size_t>(1, gEffects[i].variants.size()));
 }
 
 const std::vector<EffectManifest>& effects() { return gEffects; }
@@ -169,7 +175,9 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
         sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
     modelInputSize(sized, w, h, fi.mw, fi.mh);
-    if (const int fw = gStates[index].fixedW.load(); fw > 0) fi.mw = fw, fi.mh = gStates[index].fixedH.load();
+    const int variant = fx.variantOf(cls);
+    ModelSlot& slot = gStates[index].slots[variant];
+    if (const int fw = slot.fixedW.load(); fw > 0) fi.mw = fw, fi.mh = slot.fixedH.load();
 
     auto t0 = Clock::now();
     uint64_t key = temporal::mixKey(index, instance);
@@ -207,11 +215,11 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
         std::lock_guard<std::mutex> lock(gOrtMutex);
         fi.tWait = msSince(tw);
         if (lookup(gCache.peek(key))) return true;  // another render thread computed it while we waited
-        OnnxModel* m = ensureModel(index, fi.mw, fi.mh);
+        OnnxModel* m = ensureModel(index, variant, fi.mw, fi.mh);
         if (!m) return false;
         // A model with a fixed input size gets that size, whatever the manifest's resize says.
         if (int fw, fh; m->fixedInputSize(fx.inputNHWC, fw, fh) && (fw != fi.mw || fh != fi.mh)) {
-            EffectState& st = gStates[index];
+            ModelSlot& st = slot;
             if (!st.fixedW.load())
                 log(fx.id + ": the model's input is fixed at " + std::to_string(fw) + "x" + std::to_string(fh) + ", using that instead of " +
                     std::to_string(fi.mw) + "x" + std::to_string(fi.mh));
