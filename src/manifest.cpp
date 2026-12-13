@@ -318,19 +318,32 @@ bool loadManifest(const std::wstring& folder, EffectManifest& out, std::string& 
 DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots) {
     DiscoveredEffects result;
     std::set<std::string> seen;
-    for (const std::wstring& root : roots) {
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
-        if (h == INVALID_HANDLE_VALUE) continue;
+    auto subfolders = [](const std::wstring& dir) {
         std::vector<std::wstring> folders;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return folders;
         do {
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L".."))
-                folders.push_back(root + L"\\" + fd.cFileName);
+                folders.push_back(dir + L"\\" + fd.cFileName);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
         std::sort(folders.begin(), folders.end());  // stable order across runs
+        return folders;
+    };
+    for (const std::wstring& root : roots) {
+        std::vector<std::wstring> folders;
+        for (const std::wstring& folder : subfolders(root)) {
+            if (fileExists(folder + L"\\manifest.json")) {
+                folders.push_back(folder);
+                continue;
+            }
+            // One wrapper folder is allowed: Windows' "Extract All" puts a zip's contents in a folder
+            // named after the zip (effects\OnnxFX-x-remove-addon\remove).
+            for (const std::wstring& inner : subfolders(folder))
+                if (fileExists(inner + L"\\manifest.json")) folders.push_back(inner);
+        }
         for (const std::wstring& folder : folders) {
-            if (!fileExists(folder + L"\\manifest.json")) continue;
             EffectManifest m;
             std::string err;
             if (!loadManifest(folder, m, err)) {

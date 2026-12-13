@@ -1,7 +1,7 @@
 ﻿// OnnxFX OpenFX plug-in. Every effect comes from a manifest (docs/manifest.md); there is no
 // model-specific code here. Effects are found, in this order, in:
 //   1. <bundle>\Contents\Resources\effects\<name>\manifest.json   (shipped with the plug-in)
-//   2. %APPDATA%\OnnxFX\effects\<name>\manifest.json              (added by the user)
+//   2. %APPDATA%\OnnxFX\effects\<name>\manifest.json              (added by the user; one wrapper folder allowed)
 //
 // Isolation rules (see docs/host-notes.md):
 //  - ONNX Runtime is never touched during the host's plug-in scan. Manifests are plain JSON and
