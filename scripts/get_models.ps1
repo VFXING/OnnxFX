@@ -41,7 +41,12 @@ $models = @(
     # are turned back into float, then float16; it is fixed at 640x480, so it is made size-free.
     @{ Effect = 'edges'; File = 'dexined_2024sep.onnx'; Sha256 = 'A50D01DC8481549C7DEDB9EB3E0123B810A016520DF75E4669A504609982CDD0'
        Url = 'https://huggingface.co/opencv/edge_detection_dexined/resolve/01a752eb4006688376e576dc24941c54608f6dd0/edge_detection_dexined_2024sep.onnx'
-       Steps = 'dequantize,fp16-io,dynamic'; Out = 'dexined_fp16.onnx' }
+       Steps = 'dequantize,fp16-io,dynamic'; Out = 'dexined_fp16.onnx' },
+    # Sky segmentation, a U2-Net trained by xiongzhu666 (MIT, https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing),
+    # ONNX copy pinned to commit 3ba8c6d: https://huggingface.co/JianyuanWang/skyseg
+    @{ Effect = 'sky'; File = 'skyseg.onnx'; Sha256 = 'AB9C34C64C3D821220A2886A4A06DA4642FFA14D5B30E8D5339056A089AA1D39'
+       Url = 'https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx'
+       Steps = 'fp16'; Out = 'skyseg_fp16.onnx' }
 )
 # Fast neural style (BSD-3-Clause, https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style),
 # copies on https://huggingface.co/onnxmodelzoo pinned by commit. Fixed at 224x224, so made size-free.

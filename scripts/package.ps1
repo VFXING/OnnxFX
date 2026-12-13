@@ -7,7 +7,7 @@
 param([string]$Version = '0.1.0')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$shipped = @('depth', 'matte', 'selfie', 'lineart', 'object', 'style', 'edges')
+$shipped = @('depth', 'matte', 'selfie', 'lineart', 'object', 'style', 'edges', 'sky')
 
 & (Join-Path $PSScriptRoot 'setup_deps.ps1')
 & (Join-Path $PSScriptRoot 'get_models.ps1')
