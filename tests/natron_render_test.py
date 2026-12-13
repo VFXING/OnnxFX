@@ -40,8 +40,8 @@ cases = [("com.onnxfx.object-matte", None, "object_matte"),
          # needs a source with a transparent hole (e.g. a PNG with alpha) and effects/remove's model
          ("com.onnxfx.remove", None, "remove")]
 
-# Track Matte: ONNXFX_NATRON_TRACK = "x0,y0,x1,y1,key,first,last,early": the box in Natron's pixel
-# coordinates (y up), the key frame and the frames to write; "early" is rendered first, alone, so
+# Track Matte: ONNXFX_NATRON_TRACK = "x0,y0,x1,y1,key,first,last,early": the box corners as
+# fractions of the frame (y up, as OpenFX normalised positions), the key frame and the frames to write; "early" is rendered first, alone, so
 # the tracker has to read the frames before it from the host. The source is an image sequence
 # (ONNXFX_NATRON_SRC = "C:/frames/f_###.png").
 TRACK = os.environ.get("ONNXFX_NATRON_TRACK", "")

@@ -63,7 +63,9 @@ const char* const kClassParam = "class";    // the class or variant popup (Effec
 // Track Matte (tracker.h): the key frame, a button that sets it to the current frame, and the box.
 const char* const kKeyParam = "keyFrame";
 const char* const kSetKeyParam = "setKeyFrame";
-const char* const kBoxTLParam = "boxTopLeft";  // canonical coordinates (OpenFX: y up)
+// Removed from the OpenFX 1.4 headers (deprecated since 1.2) but still read by hosts.
+const char* const kNormalisedXYAbsolute = "OfxParamDoubleTypeNormalisedXYAbsolute";
+const char* const kBoxTLParam = "boxTopLeft";  // normalised 0..1 of the frame (OpenFX: y up)
 const char* const kBoxBRParam = "boxBottomRight";
 
 OfxHost* gHost = nullptr;
@@ -199,23 +201,21 @@ int intParam(OfxImageEffectHandle effect, OfxTime time, const char* name, int de
     return v;
 }
 
-// The tracker's box, as 0..1 of the source clip's region of definition, top-down. The same at any
-// render scale, so a proxy render reuses the full-size track.
+// The tracker's box, as 0..1 of the frame, top-down. The corners are normalised positions
+// (kOfxParamDoubleTypeNormalisedXYAbsolute): Resolve 20.1 and Natron 2.5 both hand them over as
+// fractions of the frame. (With XYAbsolute, Resolve ignores kOfxParamPropDefaultCoordinateSystem
+// and passes its normalised defaults as pixels.) The same at any render scale, so a proxy render
+// reuses the full-size track.
 tracker::Prompt trackPrompt(OfxImageEffectHandle effect, OfxTime time) {
     tracker::Prompt p;
     OfxParamSetHandle ps = nullptr;
-    OfxImageClipHandle clip = nullptr;
-    OfxRectD rod{0, 0, 1, 1};
-    if (!gParam || gFx->getParamSet(effect, &ps) != kOfxStatOK ||
-        gFx->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, nullptr) != kOfxStatOK ||
-        gFx->clipGetRegionOfDefinition(clip, time, &rod) != kOfxStatOK || rod.x2 <= rod.x1 || rod.y2 <= rod.y1)
-        return p;
+    if (!gParam || gFx->getParamSet(effect, &ps) != kOfxStatOK) return p;
     auto corner = [&](const char* name, float& nx, float& ny) {
         OfxParamHandle ph = nullptr;
         double x = 0, y = 0;
         if (gParam->paramGetHandle(ps, name, &ph, nullptr) != kOfxStatOK || gParam->paramGetValueAtTime(ph, time, &x, &y) != kOfxStatOK) return;
-        nx = (float)std::clamp((x - rod.x1) / (rod.x2 - rod.x1), 0.0, 1.0);
-        ny = (float)std::clamp(1.0 - (y - rod.y1) / (rod.y2 - rod.y1), 0.0, 1.0);
+        nx = (float)std::clamp(x, 0.0, 1.0);
+        ny = (float)std::clamp(1.0 - y, 0.0, 1.0);
     };
     corner(kBoxTLParam, p.x0, p.y0);
     corner(kBoxBRParam, p.x1, p.y1);
@@ -482,8 +482,7 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
         if (gParam->paramDefine(params, kOfxParamTypeDouble2D, kBoxTLParam, &props) == kOfxStatOK) {
             gProp->propSetString(props, kOfxPropLabel, 0, "Box top left");
             gProp->propSetString(props, kOfxParamPropHint, 0, "One corner of a box around the object, on the key frame.");
-            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute);
-            gProp->propSetString(props, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised);
+            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kNormalisedXYAbsolute);
             gProp->propSetDouble(props, kOfxParamPropDefault, 0, 0.35), gProp->propSetDouble(props, kOfxParamPropDefault, 1, 0.65);
             gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
         }
@@ -491,8 +490,7 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
             gProp->propSetString(props, kOfxPropLabel, 0, "Box bottom right");
             gProp->propSetString(props, kOfxParamPropHint, 0,
                                  "The opposite corner. Put both corners on the same spot to pick the object under that point instead.");
-            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute);
-            gProp->propSetString(props, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised);
+            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kNormalisedXYAbsolute);
             gProp->propSetDouble(props, kOfxParamPropDefault, 0, 0.65), gProp->propSetDouble(props, kOfxParamPropDefault, 1, 0.35);
             gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
         }
