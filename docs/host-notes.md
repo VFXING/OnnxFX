@@ -152,3 +152,13 @@ Tested with `NatronRenderer` and a Python script (no GUI), Windows 11, 12 Decemb
   first frame as 1920×1080 (the project format) with the image at the bottom left, and the rest at
   540×960. The pixels inside are correct.
 
+## Video memory
+
+Every open DirectML session keeps its buffers: a style model at 1280×720 holds about 1.1 GB, so
+the five Style looks alone fill most of an 8 GB card. In an After Effects test that rendered 17
+effect and look combinations in one session, the process passed its video-memory budget and every
+model slowed down several times (Sky Matte from 7 ms to 52 ms, a style from 55 ms to 530 ms) as
+Windows paged to system memory. Since then, after each GPU run the engine asks DXGI for the process's
+usage and budget (`QueryVideoMemoryInfo`) and, above 85 % (`ONNXFX_GPU_MEM_PCT`), closes the least
+recently used other sessions. The same test then kept normal speeds; a closed session reopens in
+0.2 to 0.8 s. The usage counted is the whole host process's, After Effects' own included.

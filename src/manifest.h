@@ -15,6 +15,9 @@ struct EffectManifest {
     std::string id;          // [a-z0-9_-]; plug-in id is "com.onnxfx." + id
     std::string label;       // name shown in the host
     std::string group = "OnnxFX";
+    // After Effects / Premiere Pro: which "OnnxFX Custom N" effect shows this model (1..4), 0 = none.
+    // AE effects are fixed at build time, so user models borrow one of these slots.
+    int adobeSlot = 0;
     std::string description, license, source;
 
     std::wstring modelGpu;   // absolute paths

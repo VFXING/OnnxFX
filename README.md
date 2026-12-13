@@ -136,9 +136,10 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 Put a folder with your `.onnx` file and a `manifest.json` in `%APPDATA%\OnnxFX\effects\`. The format,
 with every field explained, is in [docs/manifest.md](docs/manifest.md).
 
-This works in OpenFX hosts only. After Effects and Premiere Pro need every effect declared in the
-plug-in's resources at build time, so the Adobe plug-in offers the bundled effects: Depth, Person Matte, Selfie Parts,
-Line Art, Object Matte, Style, Edges and Sky Matte.
+OpenFX hosts list every such effect under its own name. After Effects and Premiere Pro need every effect
+declared when the plug-in is built, so they show the bundled effects (Depth, Person Matte, Selfie Parts,
+Line Art, Object Matte, Style, Edges and Sky Matte) plus four slots, **OnnxFX Custom 1** to **4**: add
+`"adobe_slot": 1` (to 4) to your manifest and the model appears as that effect.
 
 ## Next
 
@@ -220,6 +221,7 @@ Read once, on the first render. Set them in the same shell before starting the h
 | `ONNXFX_SHORT` | overrides `short_side` for every effect that resizes by short side | from the manifest |
 | `ONNXFX_DEVICE` | DXGI adapter index | the adapter with the most video memory |
 | `ONNXFX_CACHE_MB` | size of the result cache in MB (0 turns it off) | `512` |
+| `ONNXFX_GPU_MEM_PCT` | when the host process uses more than this percentage of its video-memory budget, OnnxFX closes its least recently used GPU sessions (they reopen when needed) | `85` |
 | `ONNXFX_TRACE` | `1` logs one line per render call with timings | off |
 
 ### Tools

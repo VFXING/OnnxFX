@@ -159,6 +159,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         !getString(root, "description", m.description, err, false) || !getString(root, "license", m.license, err, false) ||
         !getString(root, "source", m.source, err, false))
         return false;
+    if (!getInt(root, "adobe_slot", m.adobeSlot, 1, 4, err)) return false;
 
     // model, or variants (several models behind one popup)
     auto parseModel = [&](const json::Value& model, std::wstring& gpuPath, std::wstring& cpuPath) {

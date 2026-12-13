@@ -1,6 +1,7 @@
-// OnnxFX for After Effects and Premiere Pro: one .aex with three effects (Depth, Person Matte,
-// Selfie Parts). Everything model-related is in the shared engine (engine.h); this file converts
-// AE pixels and parameters.
+// OnnxFX for After Effects and Premiere Pro: one .aex with the bundled effects plus four
+// "OnnxFX Custom N" effects that show user models (a manifest with "adobe_slot": N, in the plug-in's
+// effects folder or %APPDATA%\OnnxFX\effects). Everything model-related is in the shared engine
+// (engine.h); this file converts AE pixels and parameters.
 //
 // Layout of the installed folder (any folder AE / Premiere scan, e.g. ...\MediaCore\OnnxFX):
 //   OnnxFX.aex, onnxfx_ort.bin, onnxfx_dml.bin (the runtime DLLs, renamed so that Premiere Pro's
@@ -13,6 +14,7 @@
 #include "AEConfig.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include "AE_Effect.h"
 #include "AE_EffectCB.h"
@@ -40,13 +42,15 @@ using namespace onnxfx;
 namespace {
 
 // One slot per AE effect. The PiPL (onnxfx_ae.r) lists the same names and entry points.
+// custom > 0: filled by the manifest whose "adobe_slot" is that number.
 struct Slot {
     const char* manifestId;
     const char* name;
     const char* matchName;
     const char* entry;
+    int custom = 0;
 };
-constexpr std::array<Slot, 8> kSlots = {{
+constexpr std::array<Slot, 12> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
@@ -55,6 +59,10 @@ constexpr std::array<Slot, 8> kSlots = {{
     {"style", "OnnxFX Style", "OnnxFX Style", "EntryStyle"},
     {"edges", "OnnxFX Edges", "OnnxFX Edges", "EntryEdges"},
     {"sky-matte", "OnnxFX Sky Matte", "OnnxFX Sky Matte", "EntrySky"},
+    {nullptr, "OnnxFX Custom 1", "OnnxFX Custom 1", "EntryCustom1", 1},
+    {nullptr, "OnnxFX Custom 2", "OnnxFX Custom 2", "EntryCustom2", 2},
+    {nullptr, "OnnxFX Custom 3", "OnnxFX Custom 3", "EntryCustom3", 3},
+    {nullptr, "OnnxFX Custom 4", "OnnxFX Custom 4", "EntryCustom4", 4},
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
@@ -69,17 +77,30 @@ std::array<int, kSlots.size()> gIndex;  // slot -> engine effect index, -1 if it
 void discover() {
     gIndex.fill(-1);
     engine::setRuntimeFiles(L"onnxfx_ort.bin", L"onnxfx_dml.bin");
-    DiscoveredEffects found = discoverEffects({engine::pluginDir() + L"\\effects"});
+    std::vector<std::wstring> roots = {engine::pluginDir() + L"\\effects"};
+    wchar_t* appData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) {
+        roots.push_back(std::wstring(appData) + L"\\OnnxFX\\effects");
+        CoTaskMemFree(appData);
+    }
+    DiscoveredEffects found = discoverEffects(roots);
     for (const std::string& p : found.problems) log("effect skipped: " + p);
     std::vector<EffectManifest> mine;
     for (size_t s = 0; s < kSlots.size(); ++s) {
-        for (auto& fx : found.effects)
-            if (fx.id == kSlots[s].manifestId) {
-                gIndex[s] = (int)mine.size();
-                mine.push_back(fx);
-                log(std::string("AE effect ") + kSlots[s].name + ": " + narrow(fx.folder));
+        const Slot& slot = kSlots[s];
+        for (auto& fx : found.effects) {
+            const bool match = slot.custom ? fx.adobeSlot == slot.custom : fx.id == slot.manifestId;
+            if (!match) continue;
+            if (gIndex[s] >= 0) {  // two user manifests claim the same custom slot
+                log(std::string("AE effect ") + slot.name + ": " + fx.id + " also has adobe_slot " + std::to_string(slot.custom) +
+                    "; keeping " + mine[gIndex[s]].id);
+                continue;
             }
-        if (gIndex[s] < 0) log(std::string("AE effect ") + kSlots[s].name + ": manifest \"" + kSlots[s].manifestId + "\" NOT FOUND");
+            gIndex[s] = (int)mine.size();
+            mine.push_back(fx);
+            log(std::string("AE effect ") + slot.name + ": " + fx.id + " in " + narrow(fx.folder));
+        }
+        if (gIndex[s] < 0 && !slot.custom) log(std::string("AE effect ") + slot.name + ": manifest \"" + slot.manifestId + "\" NOT FOUND");
     }
     engine::setEffects(std::move(mine));
 }
@@ -96,6 +117,10 @@ struct Layout {
 Layout layout(int slot) {
     const EffectManifest* fx = manifest(slot);
     Layout l;
+    if (kSlots[slot].custom) {  // fixed, whatever model fills the slot, so saved projects keep working
+        l.cls = 1, l.view = 2, l.colour = 3, l.smooth = 4, l.count = 5;
+        return l;
+    }
     if (fx && fx->hasChoice()) l.cls = l.count++;
     if (!fx || fx->singleResult()) l.view = l.count++;
     l.colour = l.count++;
@@ -106,8 +131,13 @@ Layout layout(int slot) {
 // ---------------------------------------------------------------- commands
 
 PF_Err about(PF_InData* in_data, PF_OutData* out_data, int slot) {
-    snprintf(out_data->return_msg, sizeof(out_data->return_msg), "%s 0.1.0\rAI vision models as effects. Apache-2.0.\rgithub.com/VFXING/OnnxFX",
-             kSlots[slot].name);
+    const EffectManifest* fx = manifest(slot);
+    std::string shows;
+    if (kSlots[slot].custom)
+        shows = fx ? "\rShows: " + fx->label + " (" + fx->id + ")"
+                   : "\rNo model: give a manifest \"adobe_slot\": " + std::to_string(kSlots[slot].custom) + " (see docs/manifest.md)";
+    snprintf(out_data->return_msg, sizeof(out_data->return_msg), "%s 0.1.0%s\rAI vision models as effects. Apache-2.0.\rgithub.com/VFXING/OnnxFX",
+             kSlots[slot].name, shows.c_str());
     return PF_Err_NONE;
 }
 
@@ -127,15 +157,17 @@ PF_Err paramsSetup(PF_InData* in_data, PF_OutData* out_data, int slot) {
     if (l.cls >= 0) {
         std::string& names = classNames[slot];
         names.clear();
-        const std::vector<std::string> list = fx->choiceNames();
+        std::vector<std::string> list = fx && fx->hasChoice() ? fx->choiceNames() : std::vector<std::string>{"Default"};
         for (size_t i = 0; i < list.size(); ++i) {
             std::string n = list[i];
             if (!n.empty()) n[0] = (char)toupper((unsigned char)n[0]);
             names += (i ? "|" : "") + n;
         }
-        choiceLabels[slot] = fx->choiceLabel();
+        // A custom slot's popup keeps one name, whatever model fills it.
+        choiceLabels[slot] = kSlots[slot].custom ? "Class / style" : fx->choiceLabel();
         AEFX_CLR_STRUCT(def);
-        PF_ADD_POPUP(choiceLabels[slot].c_str(), (A_short)list.size(), (A_short)(fx->defaultClass + 1), names.c_str(), kIdClass);
+        PF_ADD_POPUP(choiceLabels[slot].c_str(), (A_short)list.size(), (A_short)((fx && fx->hasChoice() ? fx->defaultClass : 0) + 1),
+                     names.c_str(), kIdClass);
     }
     if (l.view >= 0) {
         AEFX_CLR_STRUCT(def);
@@ -360,6 +392,10 @@ ONNXFX_ENTRY(EntryObject, 4)
 ONNXFX_ENTRY(EntryStyle, 5)
 ONNXFX_ENTRY(EntryEdges, 6)
 ONNXFX_ENTRY(EntrySky, 7)
+ONNXFX_ENTRY(EntryCustom1, 8)
+ONNXFX_ENTRY(EntryCustom2, 9)
+ONNXFX_ENTRY(EntryCustom3, 10)
+ONNXFX_ENTRY(EntryCustom4, 11)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,

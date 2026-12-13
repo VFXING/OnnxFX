@@ -6,6 +6,7 @@
 
 #include <d3d12.h>
 #include <dxgi.h>
+#include <dxgi1_4.h>
 
 #include "dml_provider_factory.h"
 
@@ -168,6 +169,8 @@ bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice
     factory->Release();
     ID3D12Device* d3d = nullptr;
     HRESULT hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&d3d);
+    IDXGIAdapter3* adapter3 = nullptr;
+    if (SUCCEEDED(hr) && FAILED(adapter->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&adapter3))) adapter3 = nullptr;
     adapter->Release();
     if (FAILED(hr)) {
         err = "D3D12CreateDevice failed, hr=" + std::to_string((long)hr);
@@ -193,9 +196,18 @@ bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice
     }
     out.dmlDevice = dev;
     out.queue = queue;
+    out.adapter = adapter3;  // kept for the life of the process, like the device
     out.description = "own DirectML device on " + narrow(desc.Description) + " from " + narrow(modulePath(dml)) +
                       " (file version " + fileVersion(modulePath(dml)) + ")";
     return true;
+}
+
+bool gpuMemoryInfo(const DmlDevice& dev, uint64_t& usage, uint64_t& budget) {
+    if (!dev.adapter) return false;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(static_cast<IDXGIAdapter3*>(dev.adapter)->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
+    usage = info.CurrentUsage, budget = info.Budget;
+    return budget > 0;
 }
 
 bool loadOrt(const std::wstring& dllPath, OrtRuntime& rt, std::string& err) {
@@ -242,7 +254,7 @@ bool OnnxModel::check(OrtStatus* s, std::string& err) {
 
 bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const OpenOptions& opt, std::string& err) {
     api_ = rt.api;
-    if (!env_ && !check(api_->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "onnxfx", &env_), err)) return false;
+    if (!env_ && !check(api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "onnxfx", &env_), err)) return false;  // warnings (e.g. weights listed as graph inputs in old exports) would go to the host's console
     OrtSessionOptions* opts = nullptr;
     if (!check(api_->CreateSessionOptions(&opts), err)) return false;
     api_->SetIntraOpNumThreads(opts, opt.cpuThreads);

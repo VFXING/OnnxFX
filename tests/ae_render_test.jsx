@@ -39,6 +39,10 @@
         ["OnnxFX Edges", null, null],
         ["OnnxFX Sky Matte", null, null]
     ];
+    // With ONNXFX_AE_CUSTOM=1, also the Custom slots (give them models with "adobe_slot" first).
+    if ($.getenv("ONNXFX_AE_CUSTOM") === "1")
+        cases = cases.concat([["OnnxFX Custom 1", null, null], ["OnnxFX Custom 2", "Class / style", 1],
+                              ["OnnxFX Custom 2", "Class / style", 2], ["OnnxFX Custom 3", null, null]]);
 
     app.beginSuppressDialogs();
     try {

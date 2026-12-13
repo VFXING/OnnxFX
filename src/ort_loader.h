@@ -30,9 +30,12 @@ bool loadOrt(const std::wstring& dllPath, OrtRuntime& rt, std::string& err);
 struct DmlDevice {
     void* dmlDevice = nullptr;  // IDMLDevice*
     void* queue = nullptr;      // ID3D12CommandQueue*
+    void* adapter = nullptr;    // IDXGIAdapter3*, for gpuMemoryInfo (null on Windows without DXGI 1.4)
     std::string description;
 };
 bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice& out, std::string& err);
+// This process's use of the device's dedicated video memory, and the budget Windows gives it (bytes).
+bool gpuMemoryInfo(const DmlDevice& dev, uint64_t& usage, uint64_t& budget);
 
 // Describes the module with this base name in the current process (path + file version).
 std::string describeModule(const wchar_t* name);
