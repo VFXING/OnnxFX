@@ -353,14 +353,21 @@ bool matte(size_t index, uint64_t instance, int keyFrame, const Prompt& prompt, 
     Direction& dir = frame >= keyFrame ? track->fwd : track->bwd;
     const int stepBy = frame >= keyFrame ? 1 : -1;
     const int startedAt = dir.frontier;
+    double stepMs = 0;  // in the model; the rest of the time is the host handing over frames
+    auto timedStep = [&](int f, const engine::RowFn& r, int fw, int fh) {
+        const auto s0 = Clock::now();
+        const bool done = step(fx, *g, *track, dir, f, r, fw, fh, linear);
+        stepMs += std::chrono::duration<double, std::milli>(Clock::now() - s0).count();
+        return done;
+    };
     while (dir.frontier != frame) {
         if (aborted && aborted()) {
             log(fx.id + ": tracking cancelled by the host at frame " + std::to_string(dir.frontier));
             return false;
         }
         const int f = dir.frontier + stepBy;
-        if (f == frame) ok = step(fx, *g, *track, dir, f, rows, w, h, linear);
-        else if (!fetch(f, [&](const engine::RowFn& r, int fw, int fh) { ok = step(fx, *g, *track, dir, f, r, fw, fh, linear); })) {
+        if (f == frame) ok = timedStep(f, rows, w, h);
+        else if (!fetch(f, [&](const engine::RowFn& r, int fw, int fh) { ok = timedStep(f, r, fw, fh); })) {
             log(fx.id + ": cannot read frame " + std::to_string(f) + " from the host");
             return false;
         }
@@ -369,9 +376,11 @@ bool matte(size_t index, uint64_t instance, int keyFrame, const Prompt& prompt, 
     }
     info.ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     toFloat(track->frames[frame], out);
-    char buf[260];
-    snprintf(buf, sizeof(buf), "%s t=%d: tracked %d frame(s) from %d (key frame %d) in %.0f ms, %.0f ms per frame, via %s", fx.id.c_str(), frame,
-             info.tracked, startedAt, keyFrame, info.ms, info.ms / std::max(1, info.tracked), info.provider.c_str());
+    char buf[300];
+    const int n = std::max(1, info.tracked);
+    snprintf(buf, sizeof(buf), "%s t=%d: tracked %d frame(s) from %d (key frame %d) in %.0f ms, %.0f ms per frame (model %.0f, host %.0f), via %s",
+             fx.id.c_str(), frame, info.tracked, startedAt, keyFrame, info.ms, info.ms / n, stepMs / n, (info.ms - stepMs) / n,
+             info.provider.c_str());
     log(buf);
     return true;
 }
