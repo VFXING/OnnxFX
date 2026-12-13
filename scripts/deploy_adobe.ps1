@@ -14,3 +14,4 @@ if ((Get-Item $Target -ErrorAction SilentlyContinue).LinkType) { throw "$Target 
 robocopy $src $Target /MIR /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
 Write-Host "Deployed to $Target"
+exit 0  # robocopy returns 1 when it copied files
