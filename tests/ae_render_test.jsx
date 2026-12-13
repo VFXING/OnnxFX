@@ -77,7 +77,12 @@
             if (c[1]) {
                 var p = fx.property(c[1]);
                 if (!p) { say("FAIL " + tag + ": no \"" + c[1] + "\" popup"); continue; }
-                p.setValue(c[2]);
+                try { p.setValue(c[2]); }
+                catch (rangeErr) {  // e.g. an empty Custom slot or a model with fewer looks
+                    say("skip " + tag + ": the popup has no choice " + c[2]);
+                    comp.remove();
+                    continue;
+                }
             }
             var item = rq.items.add(comp);
             var om = item.outputModule(1);
