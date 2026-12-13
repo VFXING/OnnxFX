@@ -5,13 +5,22 @@
 // Options (environment variables): ONNXFX_AE_BPC = 8 (default), 16 or 32 bits per channel;
 // ONNXFX_AE_ONLY = effect names to test, comma-separated; ONNXFX_AE_CUSTOM = 1 adds the Custom slots.
 // Needs Edit > Settings > Scripting & Expressions > "Allow Scripts to Write Files and Access Network".
-// Reads the clip and output folder from %ONNXFX_AE_CLIP% and %ONNXFX_AE_OUT% (defaults below), makes a
+// Reads the clip from %ONNXFX_AE_CLIP% (required) and the output folder from %ONNXFX_AE_OUT%, makes a
 // 1920x1080 comp per case, renders 3 frames through the render queue with the default output module
 // (H.264 .mp4 in After Effects 2027), writes report.txt in the output folder and quits After Effects
 // without saving. Look at the files, or compare them with a script.
 // If After Effects was force-closed before, it first asks about Safe Mode: choose Continue.
+// Start it only when After Effects is closed: given to a running After Effects, "-r" runs the script
+// in that session, where it would replace the open project and quit. It refuses to run when the open
+// project has anything in it or unsaved changes, or when ONNXFX_AE_CLIP is not set in its environment
+// (a running session does not see the variables of the shell that started AfterFX.exe -r).
 (function () {
-    var clipPath = $.getenv("ONNXFX_AE_CLIP") || "C:/Users/Public/onnxfx_test.mp4";
+    if (!$.getenv("ONNXFX_AE_CLIP") || app.project.numItems > 0 || app.project.dirty) {
+        alert("OnnxFX test script: not run. Close After Effects and start it from a shell with ONNXFX_AE_CLIP set " +
+              "(see tests/ae_render_test.jsx). Your project was not touched.");
+        return;
+    }
+    var clipPath = $.getenv("ONNXFX_AE_CLIP");
     var outDir = new Folder($.getenv("ONNXFX_AE_OUT") || Folder.temp.fsName + "/OnnxFX/ae_test");
     var quit = $.getenv("ONNXFX_AE_KEEP_OPEN") !== "1";
     if (!outDir.exists) outDir.create();
