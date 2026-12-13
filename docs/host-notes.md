@@ -162,3 +162,12 @@ Windows paged to system memory. Since then, after each GPU run the engine asks D
 usage and budget (`QueryVideoMemoryInfo`) and, above 85 % (`ONNXFX_GPU_MEM_PCT`), closes the least
 recently used other sessions. The same test then kept normal speeds; a closed session reopens in
 0.2 to 0.8 s. The usage counted is the whole host process's, After Effects' own included.
+
+## Alpha for Remove
+
+Remove keeps the layer's opaque pixels and fills the rest, so it depends on the host saying how its
+alpha is stored. After Effects gives effects straight alpha (checked: colour is still there under zero
+alpha); OpenFX hosts say so per image (`kOfxImageEffectPropPreMultiplication`), and the log line names
+`straight-alpha` when it is. In Natron, a PNG with straight alpha read with the Read node's
+**File Premult** left at *premult* comes in unpremultiplied but labelled premultiplied, and the fill
+gets a bright edge; set File Premult to *unpremult* for such files.

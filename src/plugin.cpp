@@ -286,7 +286,7 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
         snprintf(buf, sizeof(buf),
                  "%s t=%.0f: %dx%d %s%s %s, model %dx%d | wait %.1f ms, lookup+pre %.1f ms, inference %.1f ms, post %.1f ms, "
                  "smoothing %d (%d neighbours, %d run) %.1f ms, out %.1f ms | cache %zu hits %zu misses %.0f MB",
-                 fx.id.c_str(), time, w, h, linear ? "linear" : "display", what.c_str(),
+                 fx.id.c_str(), time, w, h, linear ? (src.straight ? "linear straight-alpha" : "linear") : (src.straight ? "display straight-alpha" : "display"), what.c_str(),
                  center.cached ? "cached" : ("via " + center.provider).c_str(), center.mw, center.mh, center.tWait, center.tPre,
                  center.tInf, center.tPost, smooth, used, neighboursRun, tSmooth, msSince(t4), hits, misses, bytes / 1048576.0);
         log(buf);
