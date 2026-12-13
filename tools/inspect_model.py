@@ -236,7 +236,10 @@ def main():
         (dst / "manifest.json").write_text(text + "\n")
         print(f"\nwrote {dst / 'manifest.json'}; check the GUESS lines, then:\n"
               f"  build\\Release\\manifest_test.exe {dst.parent}\n"
-              f"  build\\Release\\bench_effect.exe --dir build\\bundle\\OnnxFX.ofx.bundle\\Contents\\Win64 --effect {dst} --image frame.f32 --w 1920 --h 1080")
+              f"  build\\Release\\bench_effect.exe --dir build\\bundle\\OnnxFX.ofx.bundle\\Contents\\Win64 --effect {dst} --image frame.f32 --w 1920 --h 1080" +
+              "\nTo use it: copy the folder into %APPDATA%\\OnnxFX\\effects (or the plug-in's effects folder). OpenFX hosts\n"
+              "show it under OnnxFX after a restart; for After Effects and Premiere Pro add \"adobe_slot\": 1 (to 4)\n"
+              "to the manifest and use the effect \"OnnxFX Custom 1\".")
     sys.exit(1 if problems else 0)
 
 
