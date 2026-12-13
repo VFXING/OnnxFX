@@ -200,8 +200,8 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     EffectManifest sized = fx;
     if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
         sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
-    modelInputSize(sized, w, h, fi.mw, fi.mh);
     const int variant = fx.variantOf(cls);
+    modelInputSize(sized, w, h, fi.mw, fi.mh, variant);
     ModelSlot& slot = gStates[index].slots[variant];
     if (const int fw = slot.fixedW.load(); fw > 0) fi.mw = fw, fi.mh = slot.fixedH.load();
 
@@ -306,5 +306,39 @@ void finish(const FrameInfo& center, const std::vector<std::pair<const FrameInfo
 }
 
 void cacheStats(size_t& hits, size_t& misses, size_t& bytes) { gCache.stats(hits, misses, bytes); }
+
+std::mutex& runtimeMutex() { return gOrtMutex; }
+
+OnnxModel* openPipelineModel(const std::string& label, const std::wstring& path,
+                             const std::vector<std::pair<std::string, int64_t>>& fixedDims) {
+    if (!ensureRuntime()) return nullptr;
+    OpenOptions opt;
+    opt.multiIO = true;
+    opt.fixedDims = fixedDims;
+    const std::string file = narrow(path.substr(path.find_last_of(L"\\") + 1));
+    std::string err;
+    if (env("ONNXFX_EP", "dml") == "dml" && ensureDml()) {
+        opt.directML = true, opt.dmlDevice = gDml.dmlDevice, opt.dmlQueue = gDml.queue;
+        auto* m = new OnnxModel();
+        const auto t0 = std::chrono::steady_clock::now();
+        if (m->open(gOrt, path, opt, err)) {
+            if (traceOn()) log(label + ": " + m->describe());
+            log(label + ": " + file + " opened on " + m->provider() + " in " +
+                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
+            return m;
+        }
+        log(label + ": " + file + " GPU OPEN FAILED (trying the CPU): " + err);
+        delete m;
+    }
+    opt.directML = false, opt.dmlDevice = opt.dmlQueue = nullptr;
+    auto* m = new OnnxModel();
+    if (!m->open(gOrt, path, opt, err)) {
+        log(label + ": " + file + " OPEN FAILED: " + err);
+        delete m;
+        return nullptr;
+    }
+    log(label + ": " + file + " opened on CPU");
+    return m;
+}
 
 }  // namespace onnxfx::engine

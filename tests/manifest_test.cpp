@@ -50,6 +50,7 @@ int wmain(int argc, wchar_t** argv) {
         {"model outside folder", R"({"id":"a","label":"x","model":"..\\evil.onnx","input":{"resize":{"native":true}},"output":{}})", "inside the effect folder"},
         {"model file missing", R"({"id":"a","label":"x","model":"none.onnx","input":{"resize":{"native":true}},"output":{}})", "not found"},
         {"no resize rule", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{}},"output":{}})", "needs short_side"},
+        {"divide 0", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"divide":0}},"output":{}})", "\"divide\" must be a whole number"},
         {"std of zero", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"std":[1,0,1]},"output":{}})", "must not be 0"},
         {"2 output channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"channels":2}})", "1 or 3"},
         {"bad input range", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"range":100},"output":{}})", "must be 1 (pixels 0..1) or 255"},
@@ -124,6 +125,14 @@ int wmain(int argc, wchar_t** argv) {
     s.shortSide = 512, s.multipleOf = 32;
     modelInputSize(s, 1080, 1920, mw, mh);
     expect(mw == 512 && mh == 896, "1080x1920 portrait, short side 512, multiple of 32 -> " + std::to_string(mw) + "x" + std::to_string(mh));
+    s.resize = EffectManifest::Resize::Divide, s.divide = 4, s.multipleOf = 1;
+    modelInputSize(s, 1920, 1080, mw, mh);
+    expect(mw == 480 && mh == 270, "1920x1080, divide 4 -> " + std::to_string(mw) + "x" + std::to_string(mh));
+    s.variants = {{"2x", L"a.onnx", L"a.onnx", 2}, {"4x", L"a.onnx", L"a.onnx", 0}};
+    modelInputSize(s, 1920, 1080, mw, mh, 0);
+    expect(mw == 960 && mh == 540, "variant with divide 2 overrides -> " + std::to_string(mw) + "x" + std::to_string(mh));
+    modelInputSize(s, 1920, 1080, mw, mh, 1);
+    expect(mw == 480 && mh == 270, "variant without divide keeps the manifest's -> " + std::to_string(mw) + "x" + std::to_string(mh));
 
     printf("%s: %d failure(s)\n", failures ? "RESULT: FAIL" : "RESULT: PASS", failures);
     return failures ? 1 : 0;

@@ -34,7 +34,8 @@
     }
     var step = "start";
 
-    // [effect match name, popup property name or null, popup choice (1-based) or null, "mask": cut a hole first]
+    // [effect match name, popup property name or null, popup choice (1-based) or null,
+    //  "mask": cut a hole first, "track": box the runner in the test clip on layer frame 0]
     var cases = [
         ["OnnxFX Depth", null, null],
         ["OnnxFX Person Matte", null, null],
@@ -49,7 +50,10 @@
         ["OnnxFX Style", "Style", 5],
         ["OnnxFX Edges", null, null],
         ["OnnxFX Sky Matte", null, null],
-        ["OnnxFX Remove", null, null, "mask"]
+        ["OnnxFX Upscale", "Enlarged by", 1],
+        ["OnnxFX Upscale", "Enlarged by", 2],
+        ["OnnxFX Remove", null, null, "mask"],
+        ["OnnxFX Track Matte", "Output", 1, "track"]
     ];
     // ONNXFX_AE_ONLY: a comma-separated list of effect names to keep (e.g. "OnnxFX Person Matte,OnnxFX Style").
     var only = $.getenv("ONNXFX_AE_ONLY");
@@ -102,6 +106,11 @@
                     comp.remove();
                     continue;
                 }
+            }
+            if (c[3] === "track") {  // the comp starts 5 s in: its first render tracks layer frames 0 to ~150
+                fx.property("Box top left").setValue([760, 60]);
+                fx.property("Box bottom right").setValue([1350, 1080]);
+                fx.property("Key frame").setValue(0);
             }
             var item = rq.items.add(comp);
             var om = item.outputModule(1);

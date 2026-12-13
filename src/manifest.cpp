@@ -199,6 +199,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
             }
             v.name = v.name.substr(0, 64);
             if (!parseModel(*model, v.modelGpu, v.modelCpu)) return false;
+            if (!getInt(item, "divide", v.divide, 1, 16, err)) return false;
             m.variants.push_back(std::move(v));
         }
         m.modelGpu = m.variants[0].modelGpu, m.modelCpu = m.variants[0].modelCpu;
@@ -212,6 +213,21 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     } else {
         const json::Value* model = need(root, "model", err);
         if (!model || !parseModel(*model, m.modelGpu, m.modelCpu)) return false;
+    }
+    if (const json::Value* pipe = root.find("pipeline")) {
+        const json::Value* files = pipe->isObject() ? pipe->find("files") : nullptr;
+        if (!getString(*pipe, "kind", m.pipeline, err, true)) return false;
+        if (m.pipeline != "sam2_video") { err = "\"pipeline.kind\" must be sam2_video"; return false; }
+        if (!files || !files->isObject()) { err = "\"pipeline.files\" must be an object of file names"; return false; }
+        for (const char* key : {"mask_decoder", "memory_encoder", "memory_attention", "pointer_tpos", "constants"}) {
+            std::string f;
+            if (!getString(*files, key, f, err, true)) return false;
+            if (!safeFileName(f)) { err = "pipeline file names must be inside the effect folder: \"" + f + "\""; return false; }
+            const std::wstring p = m.folder + L"\\" + widen(f);
+            if (!fileExists(p)) { err = "pipeline file not found: " + narrow(p); return false; }
+            m.pipelineFiles.push_back({key, p});
+        }
+        if (!m.variants.empty()) { err = "a pipeline effect has one \"model\", not variants"; return false; }
     }
 
     // input
@@ -230,8 +246,11 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         if (!getInt(*resize, "width", m.fixedW, 8, 8192, err) || !getInt(*resize, "height", m.fixedH, 8, 8192, err)) return false;
     } else if (const json::Value* nat = resize->find("native"); nat && nat->isBool() && nat->b) {
         m.resize = EffectManifest::Resize::Native;
+    } else if (resize->find("divide")) {
+        m.resize = EffectManifest::Resize::Divide;
+        if (!getInt(*resize, "divide", m.divide, 1, 16, err)) return false;
     } else {
-        err = "\"input.resize\" needs short_side, width + height, or \"native\": true";
+        err = "\"input.resize\" needs short_side, width + height, \"native\": true or divide";
         return false;
     }
     if (!getInt(*resize, "multiple_of", m.multipleOf, 1, 256, err)) return false;
@@ -360,12 +379,18 @@ DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots) {
     return result;
 }
 
-void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh) {
+void modelInputSize(const EffectManifest& fx, int w, int h, int& mw, int& mh, int variant) {
+    EffectManifest::Resize resize = fx.resize;
+    int divide = fx.divide;
+    if (variant >= 0 && variant < (int)fx.variants.size() && fx.variants[variant].divide > 0)
+        resize = EffectManifest::Resize::Divide, divide = fx.variants[variant].divide;
+    const EffectManifest& m = fx;
     const int k = m.multipleOf;
     auto round = [k](double v) { return std::max(k, (int)std::lround(v / k) * k); };
-    switch (m.resize) {
+    switch (resize) {
         case EffectManifest::Resize::Fixed: mw = m.fixedW, mh = m.fixedH; break;
         case EffectManifest::Resize::Native: mw = round(w), mh = round(h); break;
+        case EffectManifest::Resize::Divide: mw = round((double)w / divide), mh = round((double)h / divide); break;
         case EffectManifest::Resize::ShortSide:
             if (h <= w) mh = round(m.shortSide), mw = round((double)m.shortSide * w / h);
             else mw = round(m.shortSide), mh = round((double)m.shortSide * h / w);

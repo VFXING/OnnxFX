@@ -28,12 +28,13 @@ struct EffectManifest {
     struct Variant {
         std::string name;
         std::wstring modelGpu, modelCpu;
+        int divide = 0;  // > 0: overrides input.resize.divide for this variant
     };
     std::vector<Variant> variants;
     std::string variantLabel = "Style";
 
-    enum class Resize { ShortSide, Fixed, Native } resize = Resize::ShortSide;
-    int shortSide = 518, fixedW = 0, fixedH = 0, multipleOf = 1;
+    enum class Resize { ShortSide, Fixed, Native, Divide } resize = Resize::ShortSide;
+    int shortSide = 518, fixedW = 0, fixedH = 0, multipleOf = 1, divide = 1;
     std::array<float, 3> mean{0, 0, 0}, stdev{1, 1, 1};
     std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
     bool pinDims = true;
@@ -58,6 +59,18 @@ struct EffectManifest {
     int outputIndex = 0;      // "output.index"
     float outScale = 1, outOffset = 0;  // "output.scale", "output.offset": raw * scale + offset, before normalize
     bool outputBGR = false;   // "output.channel_order": "bgr" for 3-channel results
+
+    // "pipeline": a built-in multi-model effect instead of one image-to-image model. "sam2_video" is
+    // the object tracker (tracker.h): "model" is its image encoder, "pipeline.files" names the other
+    // graphs and its constants file (absolute paths here).
+    std::string pipeline;
+    std::vector<std::pair<std::string, std::wstring>> pipelineFiles;
+    std::wstring pipelineFile(const std::string& key) const {
+        for (const auto& [k, p] : pipelineFiles)
+            if (k == key) return p;
+        return {};
+    }
+    bool isTracker() const { return pipeline == "sam2_video"; }
 
     bool isClasses() const { return !classes.empty(); }
     // The effect's popup: classes or variants (never both). defaultClass is its default.
@@ -97,6 +110,7 @@ struct DiscoveredEffects {
 DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots);
 
 // Model input size for a frame of w x h.
-void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh);
+// The model input size for a w x h frame; variant (when >= 0) may override the resize with its own "divide".
+void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh, int variant = -1);
 
 }  // namespace onnxfx

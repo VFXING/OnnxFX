@@ -1,5 +1,5 @@
 # Downloads the model files for the bundled effects into effects/<name>/, next to each manifest.
-# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0 or MIT.
+# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0, MIT or BSD-3-Clause.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -51,7 +51,18 @@ $models = @(
     # ONNX copy pinned to commit 3ba8c6d: https://huggingface.co/JianyuanWang/skyseg
     @{ Effect = 'sky'; File = 'skyseg.onnx'; Sha256 = 'AB9C34C64C3D821220A2886A4A06DA4642FFA14D5B30E8D5339056A089AA1D39'
        Url = 'https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx'
-       Steps = 'fp16'; Out = 'skyseg_fp16.onnx' }
+       Steps = 'fp16'; Out = 'skyseg_fp16.onnx' },
+    # Real-ESRGAN realesr-general-x4v3 (BSD-3-Clause, https://github.com/xinntao/Real-ESRGAN), float ONNX export by
+    # Qualcomm AI Hub release v0.68.0 (https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3). A zip; the model
+    # inside keeps its weights in a .data file next to it. Fixed at 128x128, so made size-free.
+    @{ Effect = 'upscale'; File = 'real_esrgan_general_x4v3-onnx-float.zip'; Sha256 = 'B9201FD659B77335FCD746BDE63D30A989C86A6F479744127A7678DF806682C5'
+       Url = 'https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip'
+       Zip = 'real_esrgan_general_x4v3-onnx-float\real_esrgan_general_x4v3_onnx\real_esrgan_general_x4v3.onnx'
+       Steps = 'fp16,dynamic'; Out = 'realesr_general_x4v3_fp16.onnx' },
+    @{ Effect = 'upscale'; File = 'real_esrgan_general_x4v3-onnx-float.zip'; Sha256 = 'B9201FD659B77335FCD746BDE63D30A989C86A6F479744127A7678DF806682C5'
+       Url = 'https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip'
+       Zip = 'real_esrgan_general_x4v3-onnx-float\real_esrgan_general_x4v3_onnx\real_esrgan_general_x4v3.onnx'
+       Steps = 'dynamic'; Out = 'realesr_general_x4v3_fp32.onnx' }
 )
 # Fast neural style (BSD-3-Clause, https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style),
 # copies on https://huggingface.co/onnxmodelzoo pinned by commit. Fixed at 224x224, so made size-free.
@@ -63,6 +74,19 @@ foreach ($s in @(@('mosaic', '9a267ba8540fba8fb12bc78f3770e0fd9c923c56', 'FA646D
     $models += @{ Effect = 'style'; File = "$($s[0])-9.onnx"; Sha256 = $s[2]; Steps = 'dynamic'; Out = "style_$($s[0]).onnx"
                   Url = "https://huggingface.co/onnxmodelzoo/$($s[0])-9/resolve/$($s[1])/$($s[0])-9.onnx" }
 }
+
+# SAM 2.1 Hiera-Tiny with its video memory modules (Apache-2.0, https://github.com/facebookresearch/sam2), ONNX export
+# by square-zero-labs, pinned by commit: https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx
+$sam2 = 'https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx/resolve/3b2984dd865f6e9d2cc6aed0be6a5a5c2eb352ce'
+foreach ($s in @(@('vision_encoder', 'onnx/vision_encoder.onnx', 'AA7A8542942F042E235A993A1AB0CCF5F049918500577802A7F10EC1B39BB873'),
+                 @('mask_decoder', 'onnx/mask_decoder.onnx', '0461896DE3DB00936FE1643506F129D71CB6D5D2AE15754811756B7EA1B070C6'),
+                 @('memory_encoder', 'onnx/memory_encoder.onnx', '580D246C109DE88838F600BA7C1C0D03D1FE267F7641B06F8C88C5F0DC5834CD'),
+                 @('memory_attention', 'onnx/memory_attention.onnx', '791E648CE8F5EF91AD00BA06E83066FF261AE5A645F0B042B4F46A89FD054BAF'),
+                 @('pointer_tpos', 'onnx/pointer_tpos.onnx', '7E71DF1D75DBA09BC18DD4AE745C2A2CCEEBDD14D84EADEA2FE65D0205F101FC'))) {
+    $models += @{ Effect = 'track'; File = "sam2_$($s[0]).onnx"; Sha256 = $s[2]; Url = "$sam2/$($s[1])" }
+}
+$models += @{ Effect = 'track'; File = 'sam2_constants.json'; Sha256 = '172EDC70E892AAB0AEF6CAEDF97B8E4091FBF6C5D26DAC5FD9EA69D093D927D3'
+              Url = "$sam2/constants.json" }
 
 # Python for the preparation steps: build\pyenv if it exists, else python on PATH.
 # Needs: pip install onnx onnxconverter-common numpy
@@ -84,6 +108,11 @@ foreach ($m in $models) {
     $hash = (Get-FileHash $dst -Algorithm SHA256).Hash
     if ($hash -ne $m.Sha256) { Remove-Item $dst; throw "SHA-256 mismatch for $($m.File): $hash" }
     Write-Host "$($m.Effect)\$($m.File): $((Get-Item $dst).Length) bytes, hash ok"
+    if ($m.Zip) {   # a zip with the model inside: unpack it next to the download, prepare the inner file
+        $unpacked = Join-Path $root "build\models\$([IO.Path]::GetFileNameWithoutExtension($m.File))"
+        if (-not (Test-Path (Join-Path $unpacked $m.Zip))) { Expand-Archive -Force $dst $unpacked }
+        $dst = Join-Path $unpacked $m.Zip
+    }
     if ($m.Steps) {
         New-Item -ItemType Directory -Force (Split-Path $final) | Out-Null
         & $py -I (Join-Path $root 'tools\prepare_model.py') $dst $final $m.Steps

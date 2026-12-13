@@ -318,15 +318,26 @@ bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const 
     };
     size_t nIn = 0, nOut = 0;
     if (!check(api_->SessionGetInputCount(session_, &nIn), err) || !check(api_->SessionGetOutputCount(session_, &nOut), err)) return false;
-    describe_.clear(), inName_.clear(), maskName_.clear();
+    describe_.clear(), inName_.clear(), maskName_.clear(), inTypes_.clear();
     for (size_t i = 0; i < nIn; ++i) {
         std::string nm;
         int t;
         std::vector<int64_t> d;
         if (!io(true, i, nm, t, d)) return false;
         describe_ += (i ? ", " : "inputs: ") + nm + " " + typeName(t) + shapeText(d);
+        inTypes_.push_back({nm, t});
         if (!opt.maskInput.empty() && nm == opt.maskInput) maskName_ = nm, maskType_ = t, maskDims_ = d;
         else if (inName_.empty() || i == 0) inName_ = nm, inType_ = t, inDims_ = d;
+    }
+    if (opt.multiIO) {
+        for (size_t i = 0; i < nOut; ++i) {
+            std::string nm;
+            int t;
+            std::vector<int64_t> d;
+            if (!io(false, i, nm, t, d)) return false;
+            describe_ += std::string(i ? ", " : "; outputs: ") + nm + " " + typeName(t) + shapeText(d);
+        }
+        return true;
     }
     if (!opt.maskInput.empty()) {
         if (nIn != 2 || maskName_.empty()) {
@@ -474,10 +485,17 @@ bool OnnxModel::runRaw(const float* data, const std::vector<int64_t>& shape, std
     if (maskVal) api_->ReleaseValue(maskVal);
     if (!ok) return false;
 
+    ok = readOutput(outVal, out, outShape, err);
+    api_->ReleaseValue(outVal);
+    return ok;
+}
+
+// An output tensor as float, with its shape.
+bool OnnxModel::readOutput(OrtValue* outVal, std::vector<float>& out, std::vector<int64_t>& outShape, std::string& err) {
     OrtTensorTypeAndShapeInfo* info = nullptr;
     size_t outCount = 0, rank = 0;
     ONNXTensorElementDataType et = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-    ok = check(api_->GetTensorTypeAndShape(outVal, &info), err) && check(api_->GetTensorShapeElementCount(info, &outCount), err) &&
+    bool ok = check(api_->GetTensorTypeAndShape(outVal, &info), err) && check(api_->GetTensorShapeElementCount(info, &outCount), err) &&
          check(api_->GetDimensionsCount(info, &rank), err) && check(api_->GetTensorElementType(info, &et), err);
     if (ok) {
         outShape.assign(rank, 0);
@@ -503,7 +521,78 @@ bool OnnxModel::runRaw(const float* data, const std::vector<int64_t>& shape, std
             default: err = std::string("unsupported output type ") + typeName(et), ok = false;
         }
     }
-    api_->ReleaseValue(outVal);
+    return ok;
+}
+
+bool OnnxModel::runNamed(const std::vector<const NamedTensor*>& in, const std::vector<std::string>& outNames, std::vector<NamedTensor>& out,
+                         std::string& err) {
+    OrtMemoryInfo* mem = nullptr;
+    if (!check(api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem), err)) return false;
+    std::vector<OrtValue*> vals;
+    std::vector<std::vector<uint8_t>> conv(in.size());  // converted copies, alive until Run returns
+    std::vector<const char*> inNames;
+    bool ok = true;
+    for (size_t i = 0; i < in.size() && ok; ++i) {
+        const NamedTensor& t = *in[i];
+        int type = -1;
+        for (const auto& [nm, ty] : inTypes_)
+            if (nm == t.name) type = ty;
+        if (type < 0) {
+            err = "the model has no input \"" + t.name + "\" (" + describe_ + ")";
+            ok = false;
+            break;
+        }
+        size_t count = 1;
+        for (int64_t d : t.shape) count *= (size_t)d;
+        const bool isInt = !t.ints.empty();
+        if ((isInt ? t.ints.size() : t.data.size()) != count) {
+            err = "input " + t.name + ": " + std::to_string(isInt ? t.ints.size() : t.data.size()) + " values for a shape of " +
+                  std::to_string(count);
+            ok = false;
+            break;
+        }
+        const void* feed = nullptr;
+        size_t bytes = 0;
+        std::vector<uint8_t>& c = conv[i];
+        if (type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && !isInt) {
+            feed = t.data.data(), bytes = count * 4;
+        } else if (type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 && !isInt) {
+            c.resize(count * 2);
+            for (size_t k = 0; k < count; ++k) ((uint16_t*)c.data())[k] = floatToHalf(t.data[k]);
+            feed = c.data(), bytes = count * 2;
+        } else if (type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32 && isInt) {
+            feed = t.ints.data(), bytes = count * 4;
+        } else if (type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 && isInt) {
+            c.resize(count * 8);
+            for (size_t k = 0; k < count; ++k) ((int64_t*)c.data())[k] = t.ints[k];
+            feed = c.data(), bytes = count * 8;
+        } else {
+            err = "input " + t.name + ": cannot feed " + (isInt ? "integers" : "floats") + " to " + typeName(type);
+            ok = false;
+            break;
+        }
+        OrtValue* v = nullptr;
+        ok = check(api_->CreateTensorWithDataAsOrtValue(mem, (void*)feed, bytes, t.shape.data(), t.shape.size(),
+                                                        (ONNXTensorElementDataType)type, &v),
+                   err);
+        if (ok) vals.push_back(v), inNames.push_back(t.name.c_str());
+    }
+    api_->ReleaseMemoryInfo(mem);
+    std::vector<const char*> on;
+    for (const std::string& n : outNames) on.push_back(n.c_str());
+    std::vector<OrtValue*> outVals(outNames.size(), nullptr);
+    if (ok) ok = check(api_->Run(session_, nullptr, inNames.data(), (const OrtValue* const*)vals.data(), vals.size(), on.data(), on.size(),
+                                 outVals.data()),
+                       err);
+    for (OrtValue* v : vals) api_->ReleaseValue(v);
+    out.resize(outNames.size());
+    for (size_t i = 0; i < outVals.size(); ++i) {
+        if (ok) {
+            out[i].name = outNames[i];
+            ok = readOutput(outVals[i], out[i].data, out[i].shape, err);
+        }
+        if (outVals[i]) api_->ReleaseValue(outVals[i]);
+    }
     return ok;
 }
 
