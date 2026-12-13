@@ -4,7 +4,7 @@ result compared with what it must be.
 
     python tests/compat_test.py            (after scripts/build.ps1)
 
-Covers: float16, uint8 and float64 inputs, float16/int64 outputs, inputs without a batch dimension,
+Covers: float16, uint8 and float64 inputs, grey (one-channel) inputs, float16/int64 outputs, inputs without a batch dimension,
 choosing an output by name or number, fixed-size models with a mismatching manifest, BGR channel
 order, 0..255 pixel range, output scale/offset, channels-last RGB output, and a clear error for a
 model with two inputs. The models are written to build/compat (not committed).
@@ -109,6 +109,17 @@ cases.append(("nhwc_bgr_out", model("nhwc_bgr_out", [H.make_node("Transpose", ["
 cases.append(("int64_labels", model("int64_labels", [H.make_node("ArgMax", ["input"], ["output"], axis=1, keepdims=1)],
                                     [vi("input", T.FLOAT, [1, 3, "height", "width"])], [vi("output", T.INT64, [1, 1, "height", "width"])]),
               {"input": {"resize": {"native": True}}, "output": {"scale": 0.5}}, (np.argmax(img[..., :3], -1) / 2.0)[None], 1e-5))
+
+# 10. grey input (one channel): the model gets Rec. 601 luma and returns it
+Y = 0.299 * R + 0.587 * G + 0.114 * B
+cases.append(("grey_in", model("grey_in", [H.make_node("Identity", ["input"], ["output"])],
+                               [vi("input", T.FLOAT, [1, 1, "height", "width"])], [vi("output", T.FLOAT, [1, 1, "height", "width"])]),
+              {"input": {"resize": {"native": True}, "channels": 1}, "output": {"channels": 1}}, Y[None], 1e-5))
+# 11. grey, channels last, 0..255 with a single mean/std: output = (Y*255 - 127.5) / 127.5, undone by scale/offset
+cases.append(("grey_nhwc_255", model("grey_nhwc_255", [H.make_node("Transpose", ["input"], ["output"], perm=[0, 3, 1, 2])],
+                                     [vi("input", T.FLOAT, [1, "height", "width", 1])], [vi("output", T.FLOAT, [1, 1, "height", "width"])]),
+              {"input": {"resize": {"native": True}, "channels": 1, "layout": "nhwc", "range": 255, "mean": [127.5], "std": [127.5]},
+               "output": {"scale": 0.5, "offset": 0.5}}, Y[None], 1e-5))
 
 # 9. two inputs: refused with a clear message
 cases.append(("two_inputs", model("two_inputs", [H.make_node("Add", ["a", "b"], ["output"])],

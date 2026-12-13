@@ -40,6 +40,7 @@ struct EffectManifest {
     bool inputNHWC = false;  // "input.layout": "nhwc" (channels last, common in TensorFlow exports)
     float inputRange = 1;    // "input.range": pixels are 0..1 (1) or 0..255 (255) before mean/std
     bool inputBGR = false;   // "input.channel_order": "bgr" (OpenCV / Caffe models)
+    int inputChannels = 3;   // "input.channels": 3 (colour) or 1 (grey: Rec. 601 luma, as OpenCV's BGR2GRAY)
 
     int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes
     enum class Normalize { MinMax, Clamp, Sigmoid, None } normalize = Normalize::None;
@@ -77,7 +78,7 @@ struct EffectManifest {
 
     // Shape of the input tensor for a model input of mw x mh.
     std::vector<int64_t> inputShape(int mw, int mh) const {
-        return inputNHWC ? std::vector<int64_t>{1, mh, mw, 3} : std::vector<int64_t>{1, 3, mh, mw};
+        return inputNHWC ? std::vector<int64_t>{1, mh, mw, inputChannels} : std::vector<int64_t>{1, inputChannels, mh, mw};
     }
 };
 

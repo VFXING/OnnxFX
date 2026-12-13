@@ -76,11 +76,11 @@ bool getChannelOrder(const json::Value& obj, const char* section, bool& bgr, std
 bool getVec3(const json::Value& obj, const char* key, std::array<float, 3>& out, std::string& err) {
     const json::Value* v = obj.find(key);
     if (!v) return true;
-    if (!v->isArray() || v->a.size() != 3 || !std::all_of(v->a.begin(), v->a.end(), [](auto& e) { return e.isNumber(); })) {
-        err = std::string("\"") + key + "\" must be an array of 3 numbers";
+    if (!v->isArray() || (v->a.size() != 3 && v->a.size() != 1) || !std::all_of(v->a.begin(), v->a.end(), [](auto& e) { return e.isNumber(); })) {
+        err = std::string("\"") + key + "\" must be an array of 3 numbers (or 1, used for every channel)";
         return false;
     }
-    for (int i = 0; i < 3; ++i) out[i] = (float)v->a[i].n;
+    for (int i = 0; i < 3; ++i) out[i] = (float)v->a[v->a.size() == 1 ? 0 : i].n;
     return true;
 }
 
@@ -239,6 +239,8 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (std::any_of(m.stdev.begin(), m.stdev.end(), [](float s) { return s == 0.0f; })) { err = "\"input.std\" values must not be 0"; return false; }
     if (!parseLayout(*input, "input", m.inputNHWC, err)) return false;
     if (!getChannelOrder(*input, "input", m.inputBGR, err)) return false;
+    if (!getInt(*input, "channels", m.inputChannels, 1, 3, err)) return false;
+    if (m.inputChannels == 2) { err = "\"input.channels\" must be 3 (colour) or 1 (grey)"; return false; }
     if (!getFloat(*input, "range", m.inputRange, err)) return false;
     if (m.inputRange != 1 && m.inputRange != 255) { err = "\"input.range\" must be 1 (pixels 0..1) or 255 (pixels 0..255)"; return false; }
     if (const json::Value* dims = input->find("dims")) {

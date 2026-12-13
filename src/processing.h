@@ -72,7 +72,8 @@ template <class RowFn>
 void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor,
               bool linearIn = false) {
     const size_t plane = (size_t)mw * mh;
-    tensor.resize(plane * 3);
+    const int nc = m.inputChannels;  // 3, or 1: grey
+    tensor.resize(plane * nc);
     float scale[3], offset[3];  // v * scale + offset == (v * range - mean) / std, v in 0..1
     for (int c = 0; c < 3; ++c) scale[c] = m.inputRange / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
     const float sx = (float)w / mw, sy = (float)h / mh;
@@ -86,13 +87,17 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
             const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.0f, (float)(w - 1));
             const int x0 = (int)fx, x1 = std::min(x0 + 1, w - 1);
             const float tx = fx - x0;
+            float rgb[3];
             for (int c = 0; c < 3; ++c) {
-                const int sc = m.inputBGR ? 2 - c : c;  // source channel for tensor channel c
-                const float top = r0[x0 * 4 + sc] * (1 - tx) + r0[x1 * 4 + sc] * tx;
-                const float bot = r1[x0 * 4 + sc] * (1 - tx) + r1[x1 * 4 + sc] * tx;
-                float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
-                if (linearIn) v = srgbEncode(v);
-                const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * 3 + c : c * plane + (size_t)y * mw + x;
+                const float top = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
+                const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
+                rgb[c] = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
+                if (linearIn) rgb[c] = srgbEncode(rgb[c]);
+            }
+            if (nc == 1) rgb[0] = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
+            for (int c = 0; c < nc; ++c) {
+                const float v = nc == 1 ? rgb[0] : rgb[m.inputBGR ? 2 - c : c];  // BGR: tensor channel 0 is blue
+                const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * nc + c : c * plane + (size_t)y * mw + x;
                 tensor[at] = v * scale[c] + offset[c];
             }
         }
