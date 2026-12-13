@@ -5,7 +5,7 @@
 #   dist\OnnxFX-<version>-remove-addon.zip  the Remove effect (208 MB model), unzipped into %APPDATA%\OnnxFX\effects
 # The Adobe plug-in needs the After Effects SDK at build time (see CMakeLists.txt, AE_SDK_DIR).
 # The release bundle has the shipped effects only (not the Probe test effect) and the licence texts.
-param([string]$Version = '0.1.0')
+param([string]$Version = '0.2.0')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $shipped = @('depth', 'matte', 'selfie', 'lineart', 'object', 'style', 'edges', 'sky', 'upscale', 'track')
