@@ -80,6 +80,7 @@ model's own Hugging Face config, copied into the folder:
 | `output.name`, `output.index` | no | Which output to use when the model has several: by name, or by number from 0. Default: the first. |
 | `output.scale`, `output.offset` | no | The output becomes `raw * scale + offset` before `normalize`. For a model that outputs -1..1 (tanh) use `0.5` and `0.5`; for 0..255 use `scale: 0.00392157`. Not used with `classes`. |
 | `output.channel_order` | no | `rgb` (default) or `bgr`, for 3-channel outputs. |
+| `pipeline` | no | A built-in multi-model effect instead of one image-to-image model. Only `{ "kind": "sam2_video", "files": { "mask_decoder": ..., "memory_encoder": ..., "memory_attention": ..., "pointer_tpos": ..., "constants": ... } }` exists: the Track Matte tracker, with `model` as its image encoder (see `effects/track/manifest.json`). Not combined with `variants`. |
 | `output.view` | no | For 1-channel and class effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |
 
 ## What a model must look like

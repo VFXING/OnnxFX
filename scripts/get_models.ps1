@@ -75,6 +75,19 @@ foreach ($s in @(@('mosaic', '9a267ba8540fba8fb12bc78f3770e0fd9c923c56', 'FA646D
                   Url = "https://huggingface.co/onnxmodelzoo/$($s[0])-9/resolve/$($s[1])/$($s[0])-9.onnx" }
 }
 
+# SAM 2.1 Hiera-Tiny with its video memory modules (Apache-2.0, https://github.com/facebookresearch/sam2), ONNX export
+# by square-zero-labs, pinned by commit: https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx
+$sam2 = 'https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx/resolve/3b2984dd865f6e9d2cc6aed0be6a5a5c2eb352ce'
+foreach ($s in @(@('vision_encoder', 'onnx/vision_encoder.onnx', 'AA7A8542942F042E235A993A1AB0CCF5F049918500577802A7F10EC1B39BB873'),
+                 @('mask_decoder', 'onnx/mask_decoder.onnx', '0461896DE3DB00936FE1643506F129D71CB6D5D2AE15754811756B7EA1B070C6'),
+                 @('memory_encoder', 'onnx/memory_encoder.onnx', '580D246C109DE88838F600BA7C1C0D03D1FE267F7641B06F8C88C5F0DC5834CD'),
+                 @('memory_attention', 'onnx/memory_attention.onnx', '791E648CE8F5EF91AD00BA06E83066FF261AE5A645F0B042B4F46A89FD054BAF'),
+                 @('pointer_tpos', 'onnx/pointer_tpos.onnx', '7E71DF1D75DBA09BC18DD4AE745C2A2CCEEBDD14D84EADEA2FE65D0205F101FC'))) {
+    $models += @{ Effect = 'track'; File = "sam2_$($s[0]).onnx"; Sha256 = $s[2]; Url = "$sam2/$($s[1])" }
+}
+$models += @{ Effect = 'track'; File = 'sam2_constants.json'; Sha256 = '172EDC70E892AAB0AEF6CAEDF97B8E4091FBF6C5D26DAC5FD9EA69D093D927D3'
+              Url = "$sam2/constants.json" }
+
 # Python for the preparation steps: build\pyenv if it exists, else python on PATH.
 # Needs: pip install onnx onnxconverter-common numpy
 $py = Join-Path $root 'build\pyenv\Scripts\python.exe'

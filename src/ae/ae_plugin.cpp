@@ -36,6 +36,7 @@
 #include "log.h"
 #include "manifest.h"
 #include "processing.h"
+#include "tracker.h"
 
 using namespace onnxfx;
 
@@ -50,7 +51,7 @@ struct Slot {
     const char* entry;
     int custom = 0;
 };
-constexpr std::array<Slot, 14> kSlots = {{
+constexpr std::array<Slot, 15> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
@@ -65,13 +66,14 @@ constexpr std::array<Slot, 14> kSlots = {{
     {nullptr, "OnnxFX Custom 4", "OnnxFX Custom 4", "EntryCustom4", 4},
     {"remove", "OnnxFX Remove", "OnnxFX Remove", "EntryRemove"},  // appended: slot numbers above stay
     {"upscale", "OnnxFX Upscale", "OnnxFX Upscale", "EntryUpscale"},
+    {"track", "OnnxFX Track Matte", "OnnxFX Track Matte", "EntryTrack"},
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
 constexpr PF_OutFlags2 kOutFlags2 = PF_OutFlag2_SUPPORTS_THREADED_RENDERING;
 
 // Parameter disk ids: never change them, saved projects refer to them.
-enum ParamId { kIdClass = 1, kIdView = 2, kIdColour = 3, kIdSmooth = 4 };
+enum ParamId { kIdClass = 1, kIdView = 2, kIdColour = 3, kIdSmooth = 4, kIdBoxTL = 5, kIdBoxBR = 6, kIdKey = 7, kIdSetKey = 8 };
 
 std::once_flag gDiscoverOnce;
 std::array<int, kSlots.size()> gIndex;  // slot -> engine effect index, -1 if its manifest is missing
@@ -115,6 +117,7 @@ const EffectManifest* manifest(int slot) {
 // Parameter indices for a slot (0 is the input layer); -1 = not present.
 struct Layout {
     int cls = -1, view = -1, colour = -1, smooth = -1, count = 1;
+    int boxTL = -1, boxBR = -1, key = -1, setKey = -1;  // Track Matte
 };
 Layout layout(int slot) {
     const EffectManifest* fx = manifest(slot);
@@ -126,6 +129,10 @@ Layout layout(int slot) {
     if (fx && fx->hasChoice()) l.cls = l.count++;
     if (!fx || fx->singleResult()) l.view = l.count++;
     l.colour = l.count++;
+    if (fx && fx->isTracker()) {
+        l.boxTL = l.count++, l.boxBR = l.count++, l.key = l.count++, l.setKey = l.count++;
+        return l;
+    }
     l.smooth = l.count++;
     return l;
 }
@@ -177,8 +184,18 @@ PF_Err paramsSetup(PF_InData* in_data, PF_OutData* out_data, int slot) {
     }
     AEFX_CLR_STRUCT(def);
     PF_ADD_POPUP("Input colour", 2, 1, "Display (sRGB / Rec.709)|Linear", kIdColour);
-    AEFX_CLR_STRUCT(def);
-    PF_ADD_POPUP("Temporal smoothing", 3, 1, "Off|Light (1 frame each side)|Strong (2 frames each side)", kIdSmooth);
+    if (l.boxTL >= 0) {  // Track Matte: a box on the key frame (layer pixels), the key frame and a button
+        AEFX_CLR_STRUCT(def);
+        PF_ADD_POINT("Box top left", 35, 35, false, kIdBoxTL);
+        AEFX_CLR_STRUCT(def);
+        PF_ADD_POINT("Box bottom right", 65, 65, false, kIdBoxBR);
+        PF_ADD_FLOAT_SLIDERX("Key frame", 0, 1000000, 0, 1000, 0, PF_Precision_INTEGER, 0, 0, kIdKey);
+        PF_ADD_BUTTON("Key frame", "Use current frame", 0, PF_ParamFlag_SUPERVISE, kIdSetKey);
+    }
+    if (l.smooth >= 0) {
+        AEFX_CLR_STRUCT(def);
+        PF_ADD_POPUP("Temporal smoothing", 3, 1, "Off|Light (1 frame each side)|Strong (2 frames each side)", kIdSmooth);
+    }
     out_data->num_params = l.count;
     return PF_Err_NONE;
 }
@@ -267,6 +284,66 @@ private:
 };
 
 int popup(PF_ParamDef* params[], int index, int def) { return index >= 0 ? params[index]->u.pd.value - 1 : def; }
+
+// Track Matte: the tracker's matte (tracking from the key frame first if needed). Frames are in
+// layer time; the box is in layer pixels at the render's downsampling, as AE gives point values.
+bool renderTrack(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
+    const EffectManifest* fx = manifest(slot);
+    const PF_EffectWorld& src = params[0]->u.ld;
+    const int w = src.width, h = src.height;
+    if (!fx || !src.data || w < 8 || h < 8 || output->width != w || output->height != h) return false;
+    const size_t index = (size_t)gIndex[slot];
+    const Layout l = layout(slot);
+    const int view = popup(params, l.view, fx->defaultView == EffectManifest::View::Alpha ? 1 : 0);
+    const bool linear = popup(params, l.colour, 0) == 1;
+    const A_long step = std::max<A_long>(1, in_data->time_step);
+    tracker::Prompt p;
+    auto corner = [&](int i, float& x, float& y) {
+        x = std::clamp((float)FIX_2_FLOAT(params[i]->u.td.x_value) / w, 0.0f, 1.0f);
+        y = std::clamp((float)FIX_2_FLOAT(params[i]->u.td.y_value) / h, 0.0f, 1.0f);
+    };
+    corner(l.boxTL, p.x0, p.y0);
+    corner(l.boxBR, p.x1, p.y1);
+    const int key = (int)std::lround(params[l.key]->u.fs_d.value);
+    std::vector<float> rgba;
+    toFloat(src, rgba);
+    auto fetch = [&](int f, const tracker::UseFn& use) {
+        const A_long t = (A_long)f * step;
+        if (f < 0 || (in_data->total_time > 0 && t >= in_data->total_time)) return false;
+        PF_ParamDef pd;
+        AEFX_CLR_STRUCT(pd);
+        if (PF_CHECKOUT_PARAM(in_data, 0, t, in_data->time_step, in_data->time_scale, &pd) != PF_Err_NONE) return false;
+        const PF_EffectWorld& n = pd.u.ld;
+        const bool ok = n.data && n.width >= 8 && n.height >= 8;
+        if (ok) {
+            LazyRows lazy(n);
+            use([&lazy](int y) { return lazy.row(y); }, n.width, n.height);
+        }
+        PF_CHECKIN_PARAM(in_data, &pd);
+        return ok;
+    };
+    std::vector<float> m, res, out((size_t)w * h * 4);
+    tracker::Info info;
+    // instance 0: AE has no stable per-instance id in the classic path (see renderEffect).
+    if (!tracker::matte(index, 0, key, p, linear, (int)(in_data->current_time / step), [&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h,
+                        fetch, [&] { return PF_ABORT(in_data) != PF_Err_NONE; }, m, info))
+        return false;
+    processing::resizeResult(m, tracker::kMaskRes, tracker::kMaskRes, 1, w, h, res);
+    processing::writeResult(res, w, h, 0, w, 0, h, *fx, view, linear, [&](int x, int y) { return &rgba[((size_t)y * w + x) * 4]; },
+                            [&](int x, int y) { return &out[((size_t)y * w + x) * 4]; }, /*straight: AE's pixels*/ true);
+    fromFloat(out, *output);
+    return true;
+}
+
+// Track Matte's button: Key frame = the current frame (layer time).
+PF_Err userChangedParam(PF_InData* in_data, PF_ParamDef* params[], const PF_UserChangedParamExtra* which, int slot) {
+    const Layout l = layout(slot);
+    if (!which || l.setKey < 0 || which->param_index != l.setKey) return PF_Err_NONE;
+    params[l.key]->u.fs_d.value = (PF_FpLong)(in_data->current_time / std::max<A_long>(1, in_data->time_step));
+    params[l.key]->uu.change_flags = PF_ChangeFlag_CHANGED_VALUE;
+    log("track: key frame set to " + std::to_string((long long)params[l.key]->u.fs_d.value));
+    return PF_Err_NONE;
+}
 
 bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
     using Clock = std::chrono::steady_clock;
@@ -357,17 +434,21 @@ bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output
 }
 
 PF_Err render(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output, int slot) {
-    if (renderEffect(in_data, params, output, slot)) return PF_Err_NONE;
+    const EffectManifest* fx = manifest(slot);
+    if (fx && fx->isTracker() ? renderTrack(in_data, params, output, slot) : renderEffect(in_data, params, output, slot)) return PF_Err_NONE;
     return PF_COPY(&params[0]->u.ld, output, nullptr, nullptr);  // pass-through on any failure
 }
 
-PF_Err effectMain(int slot, PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[], PF_LayerDef* output) {
+PF_Err effectMain(int slot, PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[], PF_LayerDef* output,
+                  void* extra) {
     try {
         switch (cmd) {
             case PF_Cmd_ABOUT: return about(in_data, out_data, slot);
             case PF_Cmd_GLOBAL_SETUP: return globalSetup(out_data, slot);
             case PF_Cmd_PARAMS_SETUP: return paramsSetup(in_data, out_data, slot);
             case PF_Cmd_RENDER: return render(in_data, params, output, slot);
+            case PF_Cmd_USER_CHANGED_PARAM:
+                return userChangedParam(in_data, params, static_cast<const PF_UserChangedParamExtra*>(extra), slot);
             default: return PF_Err_NONE;
         }
     } catch (const std::exception& e) {
@@ -384,7 +465,7 @@ PF_Err effectMain(int slot, PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data
 #define ONNXFX_ENTRY(NAME, SLOT)                                                                                            \
     extern "C" DllExport PF_Err NAME(PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[],          \
                                      PF_LayerDef* output, void* extra) {                                                   \
-        return effectMain(SLOT, cmd, in_data, out_data, params, output);                                                   \
+        return effectMain(SLOT, cmd, in_data, out_data, params, output, extra);                                                   \
     }
 ONNXFX_ENTRY(EntryDepth, 0)
 ONNXFX_ENTRY(EntryMatte, 1)
@@ -400,6 +481,7 @@ ONNXFX_ENTRY(EntryCustom3, 10)
 ONNXFX_ENTRY(EntryCustom4, 11)
 ONNXFX_ENTRY(EntryRemove, 12)
 ONNXFX_ENTRY(EntryUpscale, 13)
+ONNXFX_ENTRY(EntryTrack, 14)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,
