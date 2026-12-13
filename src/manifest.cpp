@@ -214,6 +214,21 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         const json::Value* model = need(root, "model", err);
         if (!model || !parseModel(*model, m.modelGpu, m.modelCpu)) return false;
     }
+    if (const json::Value* pipe = root.find("pipeline")) {
+        const json::Value* files = pipe->isObject() ? pipe->find("files") : nullptr;
+        if (!getString(*pipe, "kind", m.pipeline, err, true)) return false;
+        if (m.pipeline != "sam2_video") { err = "\"pipeline.kind\" must be sam2_video"; return false; }
+        if (!files || !files->isObject()) { err = "\"pipeline.files\" must be an object of file names"; return false; }
+        for (const char* key : {"mask_decoder", "memory_encoder", "memory_attention", "pointer_tpos", "constants"}) {
+            std::string f;
+            if (!getString(*files, key, f, err, true)) return false;
+            if (!safeFileName(f)) { err = "pipeline file names must be inside the effect folder: \"" + f + "\""; return false; }
+            const std::wstring p = m.folder + L"\\" + widen(f);
+            if (!fileExists(p)) { err = "pipeline file not found: " + narrow(p); return false; }
+            m.pipelineFiles.push_back({key, p});
+        }
+        if (!m.variants.empty()) { err = "a pipeline effect has one \"model\", not variants"; return false; }
+    }
 
     // input
     const json::Value* input = need(root, "input", err);

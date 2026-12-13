@@ -6,12 +6,17 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "manifest.h"
 #include "temporal.h"
+
+namespace onnxfx {
+class OnnxModel;
+}
 
 namespace onnxfx::engine {
 
@@ -54,5 +59,13 @@ void finish(const FrameInfo& center, const std::vector<std::pair<const FrameInfo
             std::vector<float>& out);
 
 void cacheStats(size_t& hits, size_t& misses, size_t& bytes);
+
+// For multi-model pipelines (tracker.cpp). Every model run, here and there, holds runtimeMutex():
+// there is one GPU queue. openPipelineModel opens path with any number of inputs and outputs, on
+// the GPU when it can (else the CPU), with symbolic dimensions pinned; call it with the mutex held.
+// Returns null (and logs why) on failure.
+std::mutex& runtimeMutex();
+OnnxModel* openPipelineModel(const std::string& label, const std::wstring& path,
+                             const std::vector<std::pair<std::string, int64_t>>& fixedDims);
 
 }  // namespace onnxfx::engine

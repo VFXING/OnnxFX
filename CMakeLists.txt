@@ -16,7 +16,7 @@ endif()
 add_compile_definitions(WIN32 WIN64 NOMINMAX UNICODE _UNICODE)
 
 # Shared core: private ORT loader, manifests, log. No link against onnxruntime.lib on purpose.
-add_library(onnxfx_core STATIC src/ort_loader.cpp src/manifest.cpp src/log.cpp src/engine.cpp)
+add_library(onnxfx_core STATIC src/ort_loader.cpp src/manifest.cpp src/log.cpp src/engine.cpp src/tracker.cpp)
 target_include_directories(onnxfx_core PUBLIC src "${ORT_DIR}/include")
 
 # OpenFX plug-in
@@ -47,6 +47,10 @@ target_link_libraries(coexist_test PRIVATE onnxfx_core)
 # Runs one effect outside a host, through the same runtime path and processing as the plug-in
 add_executable(bench_effect tests/bench_effect.cpp)
 target_link_libraries(bench_effect PRIVATE onnxfx_core)
+
+# Object tracker outside a host (SAM 2 video)
+add_executable(track_test tests/track_test.cpp)
+target_link_libraries(track_test PRIVATE onnxfx_core)
 
 # Manifest parsing and validation
 add_executable(manifest_test tests/manifest_test.cpp)
