@@ -57,7 +57,7 @@ model's own Hugging Face config, copied into the folder:
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
 | `input.layout`, `output.layout` | no | `nchw` (default) or `nhwc` for channels-last tensors. |
 | `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |
-| `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1) or `none`. Default `none`. |
+| `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1), `sigmoid` (for models that output logits, such as most binary segmentation models) or `none`. Default `none`. |
 | `output.classes` | no | For segmentation models whose output has one score plane per class: a list of class names in output order, or the name of a Hugging Face `config.json` in the folder whose `id2label` gives them. The effect gets a **Class** control and shows the chosen class's probability (softmax over all classes, 0 to 1). Not combined with `channels` or `normalize`. 2 to 1000 classes. |
 | `output.class` | no | With `classes`: the class selected by default, by name. Default: the first. |
 | `output.view` | no | For 1-channel and class effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |

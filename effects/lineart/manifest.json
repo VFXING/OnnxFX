@@ -1,0 +1,13 @@
+{
+  "id": "line-art",
+  "label": "OnnxFX Line Art",
+  "description": "Turns the frame into a line drawing: dark lines on white (Informative Drawings, line-art style).",
+  "license": "MIT",
+  "source": "https://huggingface.co/rocca/informative-drawings-line-art-onnx (upstream: https://github.com/carolineec/informative-drawings)",
+  "model": "informative_drawings_lineart.onnx",
+  "input": {
+    "resize": { "short_side": 512, "multiple_of": 8 },
+    "dims": { "batch": "batch", "height": "height", "width": "width" }
+  },
+  "output": { "channels": 1, "normalize": "clamp", "view": "grey" }
+}

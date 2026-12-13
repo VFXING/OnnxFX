@@ -51,7 +51,7 @@ int wmain(int argc, wchar_t** argv) {
         {"no resize rule", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{}},"output":{}})", "needs short_side"},
         {"std of zero", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"std":[1,0,1]},"output":{}})", "must not be 0"},
         {"2 output channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"channels":2}})", "1 or 3"},
-        {"unknown normalize", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"normalize":"log"}})", "minmax, clamp or none"},
+        {"unknown normalize", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"normalize":"log"}})", "minmax, clamp, sigmoid or none"},
         {"classes listed", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky","person"],"class":"person"}})", nullptr},
         {"classes from config.json", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"config.json"}})", nullptr},
         {"classes config missing", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"nope.json"}})", "cannot open nope.json"},

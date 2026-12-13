@@ -27,7 +27,7 @@ struct EffectManifest {
     bool inputNHWC = false;  // "input.layout": "nhwc" (channels last, common in TensorFlow exports)
 
     int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes
-    enum class Normalize { MinMax, Clamp, None } normalize = Normalize::None;
+    enum class Normalize { MinMax, Clamp, Sigmoid, None } normalize = Normalize::None;
     enum class View { Grey, Alpha } defaultView = View::Grey;
 
     // Segmentation: the output holds one score plane per class. The effect shows the softmax
