@@ -66,9 +66,10 @@ model's own Hugging Face config, copied into the folder:
 | `model` | yes, or `variants` | A file name, or `{ "gpu": "...", "cpu": "..." }` to use, say, fp16 on the GPU and fp32 on the CPU. Files must be inside the effect folder. |
 | `variants` | no | Several models behind one effect, picked with a popup: `{ "label": "Style", "default": "Candy", "models": [ { "name": "Mosaic", "model": "mosaic.onnx" }, { "name": "Candy", "model": "candy.onnx" } ] }`. 2 to 100 models; each `model` is written like the top-level one. They share `input` and `output`, so they must take and give the same kind of tensors (different weights, same job). Not combined with `model` or `output.classes`. `label` defaults to `Style`, `default` to the first. |
 | `input.resize` | yes | One of `{ "short_side": N }`, `{ "width": W, "height": H }` or `{ "native": true }` (the frame's own size). Add `"multiple_of": K` if the model needs sides divisible by K. |
-| `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`. Default `[0,0,0]` and `[1,1,1]`. |
+| `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`. Default `[0,0,0]` and `[1,1,1]`. One number (`[0.5]`) is used for every channel. |
 | `input.range` | no | `1` (pixels 0..1, default) or `255` (pixels 0..255, before mean/std: for models that expect `mean: [123.675, 116.28, 103.53]`, or uint8 input). |
 | `input.channel_order` | no | `rgb` (default) or `bgr` (OpenCV and Caffe models). |
+| `input.channels` | no | `3` (colour, default) or `1` for grey models: the model gets luma, `0.299 R + 0.587 G + 0.114 B` (what OpenCV's `cvtColor` gives). |
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
 | `input.layout`, `output.layout` | no | `nchw` (default) or `nhwc` for channels-last tensors. |
 | `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |

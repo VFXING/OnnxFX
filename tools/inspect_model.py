@@ -72,11 +72,15 @@ def main():
         if len(d) not in (3, 4):
             problems.append(f"input has {len(d)} dimensions; 3 or 4 are supported")
         else:
-            nhwc = d[-1] == 3 and d[-3] != 3
+            nhwc = d[-1] in (1, 3) and d[-3] not in (1, 3)
+            ch = d[-1] if nhwc else d[-3]
             if nhwc:
                 man["input"]["layout"] = "nhwc"
-            elif d[-3] not in (3, "?") and not isinstance(d[-3], str):
-                problems.append(f"input has {d[-3]} channels; OnnxFX feeds 3 (RGB)")
+            if ch == 1:
+                man["input"]["channels"] = 1
+                notes.append("the input is grey: OnnxFX feeds luma (0.299 R + 0.587 G + 0.114 B)")
+            elif ch != 3 and not isinstance(ch, str):
+                problems.append(f"input has {ch} channels; OnnxFX feeds 3 (colour) or 1 (grey)")
             hh, ww = (d[-3], d[-2]) if nhwc else (d[-2], d[-1])
             if isinstance(hh, int) and isinstance(ww, int) and hh > 0 and ww > 0:
                 man["input"]["resize"] = {"width": ww, "height": hh}
