@@ -141,6 +141,9 @@ Tested with `NatronRenderer` and a Python script (no GUI), Windows 11, 12 Decemb
 - **PNG output from `WriteOIIO` was sometimes corrupt** (`IDAT: CRC error`) in our runs, unrelated
   to the effect: the same renders written as TIFF were fine. Use TIFF or EXR for tests.
 - No host ONNX Runtime or DirectML is loaded in Natron, so OnnxFX's own copies are the only ones.
+- **`NatronRenderer -t script.py` crashes on exit** (segmentation fault, exit code 139) after the
+  script has finished and the files are written. It does the same with no OnnxFX effect rendered and
+  with OnnxFX not installed, so it is Natron's. Judge a run by its output files and `CASE` lines.
 - **Renders in parallel and out of order.** For a 9-frame sequence Natron ran two or three renders at
   once, in the order 3, 5, 4, 6, 7, 1, 2, 8, 9. It honours `GetFramesNeeded`, so temporal smoothing
   gets its neighbouring frames. Two threads can ask for the same neighbour at once; the cache is

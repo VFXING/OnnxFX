@@ -1,0 +1,53 @@
+# Renders OnnxFX effects in Natron from the command line (an OpenFX host test, no GUI):
+#
+#   $env:OFX_PLUGIN_PATH = "E:\OnnxFX\build\bundle"
+#   $env:ONNXFX_NATRON_SRC = "C:\path\to\photo.jpg"; $env:ONNXFX_NATRON_OUT = "C:\path\to\out"
+#   NatronRenderer.exe -t E:\OnnxFX\tests\natron_render_test.py
+#
+# Writes <out>/<case>.tif per case (TIFF: Natron's PNG writer was sometimes corrupt in our runs) and
+# prints "CASE <name>: rendered" or the reason it could not. The popup ("class") selects a class or
+# a variant; Natron feeds linear light, which the effect's Input colour control handles by default.
+import os
+import NatronEngine
+from NatronEngine import natron
+
+SRC = os.environ.get("ONNXFX_NATRON_SRC", "")
+OUT = os.environ.get("ONNXFX_NATRON_OUT", ".").replace("\\", "/") + "/"
+
+ids = sorted(p for p in natron.getPluginIDs() if "onnxfx" in p.lower())
+print("ONNXFX PLUGINS: " + ", ".join(ids))
+
+read = app.createNode("fr.inria.openfx.ReadOIIO")
+read.getParam("filename").setValue(SRC)
+
+# (plugin id, popup index or None, case name)
+cases = [("com.onnxfx.object-matte", None, "object_matte"),
+         ("com.onnxfx.sky-matte", None, "sky_matte"),
+         ("com.onnxfx.edges", None, "edges"),
+         ("com.onnxfx.line-art", 0, "line_art_fine"),
+         ("com.onnxfx.line-art", 1, "line_art_bold"),
+         ("com.onnxfx.style", 0, "style_mosaic"),
+         ("com.onnxfx.style", 3, "style_udnie"),
+         ("com.onnxfx.matte", None, "person_matte")]
+
+only = os.environ.get("ONNXFX_CASE")
+for plugin, choice, name in cases:
+    if only and name != only:
+        continue
+    fx = app.createNode(plugin)
+    if fx is None:
+        print("CASE %s: could not create %s" % (name, plugin))
+        continue
+    fx.connectInput(0, read)
+    if choice is not None:
+        prm = fx.getParam("class")
+        if prm is None:
+            print("CASE %s: no popup" % name)
+            continue
+        prm.setValue(choice)
+        print("CASE %s: popup = %s" % (name, prm.getOption(choice)))
+    w = app.createNode("fr.inria.openfx.WriteOIIO")
+    w.getParam("filename").setValue(OUT + name + ".tif")
+    w.connectInput(0, fx)
+    app.render(w, 1, 1)
+    print("CASE %s: rendered" % name)
