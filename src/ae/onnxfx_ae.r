@@ -19,7 +19,7 @@ resource 'PiPL' (16000) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -41,7 +41,7 @@ resource 'PiPL' (16001) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -63,7 +63,7 @@ resource 'PiPL' (16002) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -85,7 +85,7 @@ resource 'PiPL' (16003) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -107,7 +107,7 @@ resource 'PiPL' (16004) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -129,7 +129,7 @@ resource 'PiPL' (16005) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -151,7 +151,7 @@ resource 'PiPL' (16006) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -173,7 +173,7 @@ resource 'PiPL' (16007) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -195,7 +195,7 @@ resource 'PiPL' (16008) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -217,7 +217,7 @@ resource 'PiPL' (16009) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -239,7 +239,7 @@ resource 'PiPL' (16010) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -261,7 +261,7 @@ resource 'PiPL' (16011) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -283,7 +283,7 @@ resource 'PiPL' (16012) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -305,7 +305,7 @@ resource 'PiPL' (16013) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
@@ -327,7 +327,7 @@ resource 'PiPL' (16014) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Version { 67073 },	/* PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */

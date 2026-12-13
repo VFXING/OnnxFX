@@ -17,7 +17,7 @@ and what its output means. Add a folder and you have a new effect, without writi
 its own ONNX Runtime and DirectML, kept apart from the editor's own AI libraries, so models run on
 any DirectX 12 GPU without breaking the host or being broken by it.
 
-> **Status: first public release, 0.1.0, Windows only.** Tested on Windows 11 with an NVIDIA GPU in
+> **Status: 0.2.0, Windows only.** Tested on Windows 11 with an NVIDIA GPU in
 > After Effects 2027, Premiere Pro 2027, DaVinci Resolve 20.1 (free) and Natron 2.5. Expect rough
 > edges; [reports](https://github.com/VFXING/OnnxFX/issues/new/choose) of what works or fails on
 > your setup help most.
@@ -193,7 +193,7 @@ Without the SDK the build skips this part. To try it, make the folder
 The Adobe folder ships the runtime as `onnxfx_ort.bin` and `onnxfx_dml.bin`: Premiere Pro loads every
 `.dll` in its plug-in folders while it scans them, and these must load only when an effect first renders.
 
-The release (installer, zips and the Remove add-on): `scripts\package.ps1 -Version 0.1.0` (needs
+The release (installer, zips and the Remove add-on): `scripts\package.ps1 -Version 0.2.0` (needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 
 ### Settings for testing

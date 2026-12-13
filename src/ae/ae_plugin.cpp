@@ -68,7 +68,7 @@ constexpr std::array<Slot, 15> kSlots = {{
     {"upscale", "OnnxFX Upscale", "OnnxFX Upscale", "EntryUpscale"},
     {"track", "OnnxFX Track Matte", "OnnxFX Track Matte", "EntryTrack"},
 }};
-constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
+constexpr A_u_long kVersion = PF_VERSION(0, 2, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
 constexpr PF_OutFlags2 kOutFlags2 = PF_OutFlag2_SUPPORTS_THREADED_RENDERING;
 
@@ -145,7 +145,7 @@ PF_Err about(PF_InData* in_data, PF_OutData* out_data, int slot) {
     if (kSlots[slot].custom)
         shows = fx ? "\rShows: " + fx->label + " (" + fx->id + ")"
                    : "\rNo model: give a manifest \"adobe_slot\": " + std::to_string(kSlots[slot].custom) + " (see docs/manifest.md)";
-    snprintf(out_data->return_msg, sizeof(out_data->return_msg), "%s 0.1.0%s\rAI vision models as effects. Apache-2.0.\rgithub.com/VFXING/OnnxFX",
+    snprintf(out_data->return_msg, sizeof(out_data->return_msg), "%s 0.2.0%s\rAI vision models as effects. Apache-2.0.\rgithub.com/VFXING/OnnxFX",
              kSlots[slot].name, shows.c_str());
     return PF_Err_NONE;
 }
