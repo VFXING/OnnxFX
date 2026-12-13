@@ -2,14 +2,16 @@
 
 Run ONNX vision models as GPU effects inside video editors.
 
-OnnxFX is an OpenFX plug-in for Windows. It brings its own copy of ONNX Runtime and DirectML into the
+OnnxFX is a plug-in for Windows, in two forms: an OpenFX plug-in (DaVinci Resolve, Natron and other
+OpenFX hosts) and an After Effects / Premiere Pro plug-in. It brings its own copy of ONNX Runtime and DirectML into the
 host and keeps them separate from the host's own AI libraries, so a model can run on the GPU without
 breaking, or being broken by, the editor it lives in.
 
 Each effect is a folder with a model and a short JSON manifest that says how to feed the model and
 what its output means. Add a folder and you have a new effect, without writing C++.
 
-> **Status: early development.** Tested in DaVinci Resolve 20.1 (free) on Windows 11 with an NVIDIA GPU.
+> **Status: early development.** Tested in DaVinci Resolve 20.1 (free), After Effects 2027 and Premiere Pro 2027
+> on Windows 11 with an NVIDIA GPU.
 > There is no release build yet, and the plug-in's interface will change.
 
 ![A street at dusk next to the depth map OnnxFX produced from it: near is white, far is black](docs/images/hero.jpg)
@@ -119,12 +121,17 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 | Natron 2.5, Windows | Tested with the command-line renderer: all effects on the GPU, and temporal smoothing on an image sequence |
 | Other OpenFX hosts (Fusion, Nuke, Vegas) | Not tested yet |
 | macOS | Not built yet (needs a Core ML path) |
-| After Effects, Premiere Pro | Not supported: they do not load OpenFX plug-ins |
+| After Effects 2027, Windows | Tested: all three effects render on the GPU, with temporal smoothing. 1080p preview with Person Matte: 16.7 frames/s with Strong smoothing |
+| Premiere Pro 2027, Windows | Tested: all three effects in playback and in an H.264 export. 1080p playback with Person Matte, Strong smoothing: about 33 frames/s |
+| Older After Effects and Premiere Pro versions | Not tested yet |
 
 ## Add your own model
 
 Put a folder with your `.onnx` file and a `manifest.json` in `%APPDATA%\OnnxFX\effects\`. The format,
 with every field explained, is in [docs/manifest.md](docs/manifest.md).
+
+This works in OpenFX hosts only. After Effects and Premiere Pro need every effect declared in the
+plug-in's resources at build time, so the Adobe plug-in offers the three bundled effects.
 
 ## Next
 
@@ -136,11 +143,20 @@ with every field explained, is in [docs/manifest.md](docs/manifest.md).
 
 ## Install
 
-Releases come as an installer (`OnnxFX-<version>-win64-setup.exe`) and as a zip of the bundle.
-The installer asks for administrator rights, puts `OnnxFX.ofx.bundle` in
-`C:\Program Files\Common Files\OFX\Plugins` and touches nothing else there. Restart your host
-afterwards. It is not code-signed yet, so Windows SmartScreen warns before it runs.
-Uninstalling removes the bundle and leaves your own effects in `%APPDATA%\OnnxFX\effects`.
+Releases come as an installer (`OnnxFX-<version>-win64-setup.exe`) and as two zips, one for OpenFX
+hosts and one for After Effects / Premiere Pro (`-adobe.zip`). The installer asks for administrator
+rights and lets you choose the hosts:
+
+| Part | Installed to |
+|---|---|
+| OpenFX | `OnnxFX.ofx.bundle` in `C:\Program Files\Common Files\OFX\Plugins` |
+| After Effects and Premiere Pro | an `OnnxFX` folder in Adobe's shared plug-in folder, normally `C:\Program Files\Adobe\Common\Plug-ins\7.0\MediaCore` (both apps read it) |
+
+It touches nothing else in those folders. Close your apps first and restart them afterwards. In
+After Effects the effects are under **Effect → OnnxFX**; in Premiere Pro under
+**Video Effects → Plugins → OnnxFX**. The installer is not code-signed yet, so Windows SmartScreen
+warns before it runs. Uninstalling removes both parts and leaves your own effects in
+`%APPDATA%\OnnxFX\effects`.
 
 To build the release yourself: `scripts\package.ps1 -Version 0.1.0` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 It ships the Depth, Person Matte and Selfie Parts effects with their licence texts; Probe stays a test effect.
@@ -154,7 +170,7 @@ with `onnx`, `numpy` and `pillow`.
 pip install onnx numpy pillow
 .\scripts\setup_deps.ps1     # ONNX Runtime 1.24.4 + DirectML 1.15.4 from NuGet, hash-checked
 .\scripts\get_models.ps1     # model files for the bundled effects (~190 MB), hash-checked
-.\scripts\build.ps1          # builds build\bundle\OnnxFX.ofx.bundle
+.\scripts\build.ps1          # builds build\bundle\OnnxFX.ofx.bundle (and build\ae\OnnxFX, see below)
 ```
 
 Try it in Resolve without installing anything (close Resolve first):
@@ -167,6 +183,24 @@ Then open the Effects panel: **Open FX → Filters → OnnxFX**, and drag an eff
 
 To install for every OpenFX host, run `.\scripts\install.ps1`. It asks for administrator rights and
 copies only `OnnxFX.ofx.bundle` into `C:\Program Files\Common Files\OFX\Plugins`.
+
+### After Effects and Premiere Pro
+
+The Adobe plug-in needs the [After Effects SDK](https://developer.adobe.com/after-effects/) (free,
+with an Adobe account; it is not in this repository). Unpack it and point the build at its
+`Examples` folder once; the build remembers it:
+
+```powershell
+.\scripts\build.ps1 -AeSdkDir "C:\path\to\AfterEffectsSDK\Examples"   # also builds build\ae\OnnxFX
+```
+
+Without the SDK the build skips this part. To try it, make the folder
+`C:\Program Files\Adobe\Common\Plug-ins\7.0\MediaCore\OnnxFX` writable once (see the top of
+`scripts\deploy_adobe.ps1`), close both apps, and run `.\scripts\deploy_adobe.ps1`. Premiere Pro
+does not follow folder links there, so the script copies the files.
+
+The Adobe folder ships the runtime as `onnxfx_ort.bin` and `onnxfx_dml.bin`: Premiere Pro loads every
+`.dll` in its plug-in folders while it scans them, and these must load only when an effect first renders.
 
 ### Settings for testing
 
@@ -193,10 +227,11 @@ Read once, on the first render. Set them in the same shell before starting the h
 
 ```
 effects/        one folder per bundled effect: manifest.json (+ model files, downloaded)
-src/            plug-in, runtime loader, manifest reader (C++20)
+src/            OpenFX plug-in, shared engine, runtime loader, manifest reader (C++20)
+src/ae/         After Effects / Premiere Pro plug-in and its PiPL resources
 tests/          bench_effect, manifest_test, coexist_test
 tools/          test model, image helpers
-scripts/        dependencies, models, build, install
+scripts/        dependencies, models, build, install, package, Adobe deploy
 docs/           host notes and images
 third_party/    OpenFX headers (BSD-3-Clause); ONNX Runtime is downloaded here, not committed
 ```
