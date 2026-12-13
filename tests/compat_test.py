@@ -121,6 +121,12 @@ cases.append(("grey_nhwc_255", model("grey_nhwc_255", [H.make_node("Transpose", 
               {"input": {"resize": {"native": True}, "channels": 1, "layout": "nhwc", "range": 255, "mean": [127.5], "std": [127.5]},
                "output": {"scale": 0.5, "offset": 0.5}}, Y[None], 1e-5))
 
+# 12. an upscaler: the output is twice the input size (nearest neighbour); the plug-in scales it back to the frame
+cases.append(("upscale_2x", model("upscale_2x", [H.make_node("Resize", ["input", "", "sc"], ["output"], mode="nearest")],
+                                  [vi("input", T.FLOAT, [1, 3, "height", "width"])], [vi("output", T.FLOAT, [1, 3, "h2", "w2"])],
+                                  [c("sc", np.array([1, 1, 2, 2], np.float32))]),
+              {"input": {"resize": {"native": True}}, "output": {"channels": 3}}, np.stack([R, G, B]), 1e-5))
+
 # 9. two inputs: refused with a clear message
 cases.append(("two_inputs", model("two_inputs", [H.make_node("Add", ["a", "b"], ["output"])],
                                   [vi("a", T.FLOAT, [1, 3, "height", "width"]), vi("b", T.FLOAT, [1, 3, "height", "width"])],
