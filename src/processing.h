@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -13,20 +14,36 @@ namespace onnxfx::processing {
 
 // Runs f(begin, end) over [0, n) split across CPU cores. Every loop here touches each element once
 // and only writes its own slice, so slices are independent. Small jobs stay on the calling thread.
+// Extra worker threads all parallelFor calls in this module may use at once. Hosts such as After
+// Effects render several frames at the same time; without a shared budget every render would start
+// its own 16 threads and the CPU work would slow down ~10x (measured in AE 2027).
+inline std::atomic<int>& parallelBusy() {
+    static std::atomic<int> busy{0};
+    return busy;
+}
+
 template <class F>
 void parallelFor(int n, F&& f, int minPerThread = 16) {
     static const int cores = std::clamp((int)std::thread::hardware_concurrency(), 1, 16);
-    const int threads = std::min(cores, std::max(1, n / std::max(1, minPerThread)));
-    if (threads <= 1) { f(0, n); return; }
+    int extra = std::min(cores, std::max(1, n / std::max(1, minPerThread))) - 1;
+    if (extra > 0) {
+        const int before = parallelBusy().fetch_add(extra);
+        const int allowed = std::clamp(cores - 1 - before, 0, extra);
+        if (allowed < extra) parallelBusy().fetch_sub(extra - allowed);
+        extra = allowed;
+    }
+    if (extra <= 0) { f(0, n); return; }
+    const int threads = extra + 1;
     const int chunk = (n + threads - 1) / threads;
     std::vector<std::thread> pool;
-    pool.reserve(threads - 1);
+    pool.reserve(extra);
     for (int t = 1; t < threads; ++t) {
         const int a = t * chunk, b = std::min(n, a + chunk);
         if (a < b) pool.emplace_back([&f, a, b] { f(a, b); });
     }
     f(0, std::min(n, chunk));
     for (std::thread& th : pool) th.join();
+    parallelBusy().fetch_sub(extra);
 }
 
 // sRGB transfer curve, via lookup tables (a pow() per pixel costs ~10 ms per 1080p frame).
@@ -52,12 +69,15 @@ inline float srgbDecode(float v) { static const Curve c(srgbDecodeExact); return
 // linearIn: the pixels are linear light and are sRGB-encoded before normalising.
 // The tensor is NCHW, or NHWC when the manifest says "input.layout": "nhwc".
 template <class RowFn>
+// mask (for an effect with "input.mask"): one plane at mw x mh, 1 where the layer is not fully opaque.
 void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest& m, std::vector<float>& tensor,
-              bool linearIn = false) {
+              bool linearIn = false, std::vector<float>* mask = nullptr) {
     const size_t plane = (size_t)mw * mh;
-    tensor.resize(plane * 3);
-    float scale[3], offset[3];  // v * scale + offset == (v - mean) / std
-    for (int c = 0; c < 3; ++c) scale[c] = 1.0f / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
+    const int nc = m.inputChannels;  // 3, or 1: grey
+    tensor.resize(plane * nc);
+    if (mask) mask->resize(plane);
+    float scale[3], offset[3];  // v * scale + offset == (v * range - mean) / std, v in 0..1
+    for (int c = 0; c < 3; ++c) scale[c] = m.inputRange / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
     const float sx = (float)w / mw, sy = (float)h / mh;
     parallelFor(mh, [&](int yBegin, int yEnd) {
     for (int y = yBegin; y < yEnd; ++y) {
@@ -69,12 +89,22 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
             const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.0f, (float)(w - 1));
             const int x0 = (int)fx, x1 = std::min(x0 + 1, w - 1);
             const float tx = fx - x0;
+            float rgb[3];
             for (int c = 0; c < 3; ++c) {
                 const float top = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
                 const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
-                float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
-                if (linearIn) v = srgbEncode(v);
-                const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * 3 + c : c * plane + (size_t)y * mw + x;
+                rgb[c] = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
+                if (linearIn) rgb[c] = srgbEncode(rgb[c]);
+            }
+            if (mask) {
+                const float top = r0[x0 * 4 + 3] * (1 - tx) + r0[x1 * 4 + 3] * tx;
+                const float bot = r1[x0 * 4 + 3] * (1 - tx) + r1[x1 * 4 + 3] * tx;
+                (*mask)[(size_t)y * mw + x] = top * (1 - ty) + bot * ty < 0.999f ? 1.0f : 0.0f;
+            }
+            if (nc == 1) rgb[0] = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
+            for (int c = 0; c < nc; ++c) {
+                const float v = nc == 1 ? rgb[0] : rgb[m.inputBGR ? 2 - c : c];  // BGR: tensor channel 0 is blue
+                const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * nc + c : c * plane + (size_t)y * mw + x;
                 tensor[at] = v * scale[c] + offset[c];
             }
         }
@@ -159,12 +189,21 @@ inline bool modelResult(std::vector<float>& raw, const std::vector<int64_t>& sha
     }
     chans = m.outChannels;
     raw.resize(plane * chans);
+    if (m.outScale != 1 || m.outOffset != 0)
+        parallelFor((int)raw.size(), [&](int a, int b) {
+            for (int i = a; i < b; ++i) raw[i] = raw[i] * m.outScale + m.outOffset;
+        }, 65536);
+    if (m.outputBGR && chans == 3) std::swap_ranges(raw.begin(), raw.begin() + plane, raw.begin() + 2 * plane);
     if (m.normalize == EffectManifest::Normalize::MinMax) {
         auto [mn, mx] = std::minmax_element(raw.begin(), raw.end());
         const float lo = *mn, range = std::max(*mx - lo, 1e-6f);
         for (float& v : raw) v = (v - lo) / range;
     } else if (m.normalize == EffectManifest::Normalize::Clamp) {
         for (float& v : raw) v = std::clamp(v, 0.0f, 1.0f);
+    } else if (m.normalize == EffectManifest::Normalize::Sigmoid) {  // logits -> 0..1
+        parallelFor((int)raw.size(), [&](int a, int b) {
+            for (int i = a; i < b; ++i) raw[i] = 1.0f / (1.0f + std::exp(-raw[i]));
+        }, 65536);
     }
     return true;
 }
@@ -187,11 +226,13 @@ inline bool fromTensor(std::vector<float>& raw, const std::vector<int64_t>& shap
 // Writes the planar result (w x h, top-down) into the host's RGBA frame for the window
 // x in [x0, x1), top-down y in [y0, y1). src(x, y) and dst(x, y) return the RGBA pixel at result
 // coordinates. view: 0 = grey, 1 = cut-out (alpha). linear: decode RGB results to linear light.
+// straight: the host's pixels have straight (unpremultiplied) alpha, as After Effects' do; else premultiplied.
 template <class SrcPx, class DstPx>
 void writeResult(const std::vector<float>& out, int w, int h, int x0, int x1, int y0, int y1, const EffectManifest& m,
-                 int view, bool linear, SrcPx src, DstPx dst) {
+                 int view, bool linear, SrcPx src, DstPx dst, bool straight = false) {
     const size_t plane = (size_t)w * h;
     const bool rgb = m.outChannels == 3 && !m.isClasses();
+    const bool fill = !m.maskInput.empty();
     parallelFor(y1 - y0, [&](int b, int e) {
         for (int y = y0 + b; y < y0 + e; ++y) {
             for (int x = x0; x < x1; ++x) {
@@ -201,9 +242,13 @@ void writeResult(const std::vector<float>& out, int w, int h, int x0, int x1, in
                 if (rgb) {
                     d[0] = out[i], d[1] = out[plane + i], d[2] = out[2 * plane + i], d[3] = s[3];
                     if (linear) d[0] = srgbDecode(d[0]), d[1] = srgbDecode(d[1]), d[2] = srgbDecode(d[2]);
-                } else if (view == 1) {  // cut-out: premultiplied RGB, alpha = model output
-                    const float a = out[i];
-                    d[0] = s[0] * a, d[1] = s[1] * a, d[2] = s[2] * a, d[3] = s[3] * a;
+                    if (fill) {  // the layer over the model's picture: s * a + fill * (1 - a) (premultiplied s already has the * a)
+                        const float a = std::clamp(s[3], 0.0f, 1.0f), k = 1.0f - a, sa = straight ? a : 1.0f;
+                        d[0] = s[0] * sa + d[0] * k, d[1] = s[1] * sa + d[1] * k, d[2] = s[2] * sa + d[2] * k, d[3] = 1.0f;
+                    }
+                } else if (view == 1) {  // cut-out: alpha = source alpha x model output (premultiplied hosts: RGB too)
+                    const float a = out[i], c = straight ? 1.0f : a;
+                    d[0] = s[0] * c, d[1] = s[1] * c, d[2] = s[2] * c, d[3] = s[3] * a;
                 } else {
                     d[0] = d[1] = d[2] = out[i];
                     d[3] = 1.0f;

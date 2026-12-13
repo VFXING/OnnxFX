@@ -1,0 +1,20 @@
+{
+  "id": "remove",
+  "label": "OnnxFX Remove",
+  "description": "Removes what you cut out of the layer: draw a mask around an object (Subtract), and LaMa fills the transparent part from the surroundings; the opaque pixels are kept as they are. About 0.25 s per frame on an RTX 3060 Ti. The model works at 512x512, so fills of large areas are soft.",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/Carve/LaMa-ONNX (upstream: https://github.com/advimman/lama)",
+  "model": "lama_dml.onnx",
+  "input": {
+    "resize": {
+      "width": 512,
+      "height": 512
+    },
+    "mask": "mask"
+  },
+  "output": {
+    "channels": 3,
+    "scale": 0.00392157,
+    "normalize": "clamp"
+  }
+}

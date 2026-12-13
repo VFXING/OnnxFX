@@ -55,14 +55,32 @@ bool getInt(const json::Value& obj, const char* key, int& out, int lo, int hi, s
     out = (int)v->n;
     return true;
 }
+bool getFloat(const json::Value& obj, const char* key, float& out, std::string& err) {
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isNumber() || !std::isfinite(v->n)) {
+        err = std::string("\"") + key + "\" must be a number";
+        return false;
+    }
+    out = (float)v->n;
+    return true;
+}
+bool getChannelOrder(const json::Value& obj, const char* section, bool& bgr, std::string& err) {
+    std::string order = "rgb";
+    if (!getString(obj, "channel_order", order, err, false)) return false;
+    if (order == "rgb") bgr = false;
+    else if (order == "bgr") bgr = true;
+    else { err = std::string("\"") + section + ".channel_order\" must be rgb or bgr"; return false; }
+    return true;
+}
 bool getVec3(const json::Value& obj, const char* key, std::array<float, 3>& out, std::string& err) {
     const json::Value* v = obj.find(key);
     if (!v) return true;
-    if (!v->isArray() || v->a.size() != 3 || !std::all_of(v->a.begin(), v->a.end(), [](auto& e) { return e.isNumber(); })) {
-        err = std::string("\"") + key + "\" must be an array of 3 numbers";
+    if (!v->isArray() || (v->a.size() != 3 && v->a.size() != 1) || !std::all_of(v->a.begin(), v->a.end(), [](auto& e) { return e.isNumber(); })) {
+        err = std::string("\"") + key + "\" must be an array of 3 numbers (or 1, used for every channel)";
         return false;
     }
-    for (int i = 0; i < 3; ++i) out[i] = (float)v->a[i].n;
+    for (int i = 0; i < 3; ++i) out[i] = (float)v->a[v->a.size() == 1 ? 0 : i].n;
     return true;
 }
 
@@ -141,25 +159,60 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
         !getString(root, "description", m.description, err, false) || !getString(root, "license", m.license, err, false) ||
         !getString(root, "source", m.source, err, false))
         return false;
+    if (!getInt(root, "adobe_slot", m.adobeSlot, 1, 4, err)) return false;
 
-    // model
-    const json::Value* model = need(root, "model", err);
-    if (!model) return false;
-    std::string gpu, cpu;
-    if (model->isString()) gpu = model->s;
-    else if (model->isObject()) {
-        if (!getString(*model, "gpu", gpu, err, true) || !getString(*model, "cpu", cpu, err, false)) return false;
-    } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
-    for (const std::string* f : {&gpu, &cpu}) {
-        if (!safeFileName(*f)) {
-            err = "model file names must be inside the effect folder: \"" + *f + "\"";
+    // model, or variants (several models behind one popup)
+    auto parseModel = [&](const json::Value& model, std::wstring& gpuPath, std::wstring& cpuPath) {
+        std::string gpu, cpu;
+        if (model.isString()) gpu = model.s;
+        else if (model.isObject()) {
+            if (!getString(model, "gpu", gpu, err, true) || !getString(model, "cpu", cpu, err, false)) return false;
+        } else { err = "\"model\" must be a file name or {\"gpu\": ..., \"cpu\": ...}"; return false; }
+        for (const std::string* f : {&gpu, &cpu}) {
+            if (!safeFileName(*f)) {
+                err = "model file names must be inside the effect folder: \"" + *f + "\"";
+                return false;
+            }
+        }
+        gpuPath = m.folder + L"\\" + widen(gpu);
+        cpuPath = cpu.empty() ? gpuPath : m.folder + L"\\" + widen(cpu);
+        for (const std::wstring* p : {&gpuPath, &cpuPath})
+            if (!fileExists(*p)) { err = "model file not found: " + narrow(*p); return false; }
+        return true;
+    };
+    const json::Value* variants = root.find("variants");
+    if (variants) {
+        if (root.find("model")) { err = "use \"model\" or \"variants\", not both"; return false; }
+        const json::Value* list = variants->isObject() ? variants->find("models") : nullptr;
+        if (!list || !list->isArray() || list->a.size() < 2 || list->a.size() > 100) {
+            err = "\"variants\" must be {\"label\": ..., \"models\": [2 to 100 of {\"name\": ..., \"model\": ...}]}";
             return false;
         }
+        if (!getString(*variants, "label", m.variantLabel, err, false)) return false;
+        m.variantLabel = m.variantLabel.substr(0, 32);
+        for (const json::Value& item : list->a) {
+            EffectManifest::Variant v;
+            const json::Value* model = item.isObject() ? item.find("model") : nullptr;
+            if (!model || !getString(item, "name", v.name, err, true)) {
+                if (err.empty()) err = "each variant needs \"name\" and \"model\"";
+                return false;
+            }
+            v.name = v.name.substr(0, 64);
+            if (!parseModel(*model, v.modelGpu, v.modelCpu)) return false;
+            m.variants.push_back(std::move(v));
+        }
+        m.modelGpu = m.variants[0].modelGpu, m.modelCpu = m.variants[0].modelCpu;
+        std::string pick;
+        if (!getString(*variants, "default", pick, err, false)) return false;
+        if (!pick.empty()) {
+            auto it = std::find_if(m.variants.begin(), m.variants.end(), [&](auto& v) { return v.name == pick; });
+            if (it == m.variants.end()) { err = "\"variants.default\" \"" + pick + "\" is not one of the variants"; return false; }
+            m.defaultClass = (int)(it - m.variants.begin());
+        }
+    } else {
+        const json::Value* model = need(root, "model", err);
+        if (!model || !parseModel(*model, m.modelGpu, m.modelCpu)) return false;
     }
-    m.modelGpu = m.folder + L"\\" + widen(gpu);
-    m.modelCpu = cpu.empty() ? m.modelGpu : m.folder + L"\\" + widen(cpu);
-    for (const std::wstring* p : {&m.modelGpu, &m.modelCpu})
-        if (!fileExists(*p)) { err = "model file not found: " + narrow(*p); return false; }
 
     // input
     const json::Value* input = need(root, "input", err);
@@ -185,6 +238,12 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getVec3(*input, "mean", m.mean, err) || !getVec3(*input, "std", m.stdev, err)) return false;
     if (std::any_of(m.stdev.begin(), m.stdev.end(), [](float s) { return s == 0.0f; })) { err = "\"input.std\" values must not be 0"; return false; }
     if (!parseLayout(*input, "input", m.inputNHWC, err)) return false;
+    if (!getChannelOrder(*input, "input", m.inputBGR, err)) return false;
+    if (!getInt(*input, "channels", m.inputChannels, 1, 3, err)) return false;
+    if (!getString(*input, "mask", m.maskInput, err, false)) return false;
+    if (m.inputChannels == 2) { err = "\"input.channels\" must be 3 (colour) or 1 (grey)"; return false; }
+    if (!getFloat(*input, "range", m.inputRange, err)) return false;
+    if (m.inputRange != 1 && m.inputRange != 255) { err = "\"input.range\" must be 1 (pixels 0..1) or 255 (pixels 0..255)"; return false; }
     if (const json::Value* dims = input->find("dims")) {
         if (dims->type == json::Value::Type::Null) m.pinDims = false;
         else if (!dims->isObject() || !getString(*dims, "batch", m.dimBatch, err, false) ||
@@ -199,7 +258,11 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!output) return false;
     if (!output->isObject()) { err = "\"output\" must be an object"; return false; }
     if (!parseLayout(*output, "output", m.outputNHWC, err)) return false;
+    if (!getString(*output, "name", m.outputName, err, false) || !getInt(*output, "index", m.outputIndex, 0, 255, err)) return false;
+    if (!getFloat(*output, "scale", m.outScale, err) || !getFloat(*output, "offset", m.outOffset, err)) return false;
+    if (!getChannelOrder(*output, "output", m.outputBGR, err)) return false;
     if (const json::Value* classes = output->find("classes")) {
+        if (variants) { err = "\"output.classes\" cannot be combined with \"variants\""; return false; }
         if (!parseClasses(*classes, m, err)) return false;
         m.outChannels = (int)m.classes.size();
         if (output->find("channels") || output->find("normalize")) {
@@ -222,11 +285,16 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getString(*output, "normalize", norm, err, false) || !getString(*output, "view", view, err, false)) return false;
     if (norm == "minmax") m.normalize = EffectManifest::Normalize::MinMax;
     else if (norm == "clamp") m.normalize = EffectManifest::Normalize::Clamp;
+    else if (norm == "sigmoid") m.normalize = EffectManifest::Normalize::Sigmoid;
     else if (norm == "none") m.normalize = EffectManifest::Normalize::None;
-    else { err = "\"output.normalize\" must be minmax, clamp or none"; return false; }
+    else { err = "\"output.normalize\" must be minmax, clamp, sigmoid or none"; return false; }
     if (view == "grey") m.defaultView = EffectManifest::View::Grey;
     else if (view == "alpha") m.defaultView = EffectManifest::View::Alpha;
     else { err = "\"output.view\" must be grey or alpha"; return false; }
+    if (!m.maskInput.empty() && (m.outChannels != 3 || m.isClasses())) {
+        err = "an effect with \"input.mask\" fills the transparent pixels: its output needs \"channels\": 3";
+        return false;
+    }
     return true;
 }
 
@@ -250,19 +318,32 @@ bool loadManifest(const std::wstring& folder, EffectManifest& out, std::string& 
 DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots) {
     DiscoveredEffects result;
     std::set<std::string> seen;
-    for (const std::wstring& root : roots) {
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
-        if (h == INVALID_HANDLE_VALUE) continue;
+    auto subfolders = [](const std::wstring& dir) {
         std::vector<std::wstring> folders;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return folders;
         do {
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L".."))
-                folders.push_back(root + L"\\" + fd.cFileName);
+                folders.push_back(dir + L"\\" + fd.cFileName);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
         std::sort(folders.begin(), folders.end());  // stable order across runs
+        return folders;
+    };
+    for (const std::wstring& root : roots) {
+        std::vector<std::wstring> folders;
+        for (const std::wstring& folder : subfolders(root)) {
+            if (fileExists(folder + L"\\manifest.json")) {
+                folders.push_back(folder);
+                continue;
+            }
+            // One wrapper folder is allowed: Windows' "Extract All" puts a zip's contents in a folder
+            // named after the zip (effects\OnnxFX-x-remove-addon\remove).
+            for (const std::wstring& inner : subfolders(folder))
+                if (fileExists(inner + L"\\manifest.json")) folders.push_back(inner);
+        }
         for (const std::wstring& folder : folders) {
-            if (!fileExists(folder + L"\\manifest.json")) continue;
             EffectManifest m;
             std::string err;
             if (!loadManifest(folder, m, err)) {

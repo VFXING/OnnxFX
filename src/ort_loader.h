@@ -30,9 +30,12 @@ bool loadOrt(const std::wstring& dllPath, OrtRuntime& rt, std::string& err);
 struct DmlDevice {
     void* dmlDevice = nullptr;  // IDMLDevice*
     void* queue = nullptr;      // ID3D12CommandQueue*
+    void* adapter = nullptr;    // IDXGIAdapter3*, for gpuMemoryInfo (null on Windows without DXGI 1.4)
     std::string description;
 };
 bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice& out, std::string& err);
+// This process's use of the device's dedicated video memory, and the budget Windows gives it (bytes).
+bool gpuMemoryInfo(const DmlDevice& dev, uint64_t& usage, uint64_t& budget);
 
 // Describes the module with this base name in the current process (path + file version).
 std::string describeModule(const wchar_t* name);
@@ -52,6 +55,11 @@ struct OpenOptions {
     int cpuThreads = 4;
     // Pin symbolic input dimensions (e.g. {"height", 518}). DirectML runs much faster on static shapes.
     std::vector<std::pair<std::string, int64_t>> fixedDims;
+    // Which output to read: by name if set, else by index.
+    std::string outputName;
+    int outputIndex = 0;
+    // Name of a second input that gets a mask (inpainting models); empty: the model has one input.
+    std::string maskInput;
 };
 
 class OnnxModel {
@@ -61,20 +69,31 @@ public:
     bool open(const OrtRuntime& rt, const std::wstring& modelPath, std::string& err) {
         return open(rt, modelPath, OpenOptions{}, err);
     }
-    // Generic float tensor in, first output out (with its shape).
+    // Float tensor in (converted to the model's input type: float, float16, double, uint8, int8),
+    // the chosen output out as float (with its shape). A rank-4 shape [1, ...] is fed as rank 3 to a
+    // model whose input has no batch dimension.
     bool runRaw(const float* data, const std::vector<int64_t>& shape, std::vector<float>& out,
-                std::vector<int64_t>& outShape, std::string& err);
+                std::vector<int64_t>& outShape, std::string& err, const float* mask = nullptr);
     // NCHW [1, c, h, w] in, same-sized tensor out.
     bool run(const std::vector<float>& in, int c, int h, int w, std::vector<float>& out, std::string& err);
     bool isOpen() const { return session_ != nullptr; }
     const std::string& provider() const { return provider_; }
+    // The model's input dimensions as declared (-1 where symbolic), and its element type.
+    const std::vector<int64_t>& inputDims() const { return inDims_; }
+    // True when the declared input has fixed spatial size; w and h receive it.
+    bool fixedInputSize(bool nhwc, int& w, int& h) const;
+    // One line: input and output names, types and shapes.
+    std::string describe() const { return describe_; }
 
 private:
     bool check(OrtStatus* s, std::string& err);
     const OrtApi* api_ = nullptr;
     OrtEnv* env_ = nullptr;
     OrtSession* session_ = nullptr;
-    std::string inName_, outName_, provider_ = "CPU";
+    std::string inName_, outName_, provider_ = "CPU", describe_;
+    std::vector<int64_t> inDims_, maskDims_;
+    int inType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, maskType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+    std::string maskName_;
 };
 
 }  // namespace onnxfx

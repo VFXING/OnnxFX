@@ -36,6 +36,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring dir = root + L"\\case";
     CreateDirectoryW(dir.c_str(), nullptr);
     { std::ofstream(dir + L"\\m.onnx") << "x"; }
+    { std::ofstream(dir + L"\\m2.onnx") << "x"; }
     { std::ofstream(dir + L"\\config.json") << R"({"id2label":{"1":"person","0":"background","2":"car"}})"; }
 
     const std::string valid =
@@ -51,7 +52,11 @@ int wmain(int argc, wchar_t** argv) {
         {"no resize rule", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{}},"output":{}})", "needs short_side"},
         {"std of zero", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"std":[1,0,1]},"output":{}})", "must not be 0"},
         {"2 output channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"channels":2}})", "1 or 3"},
-        {"unknown normalize", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"normalize":"log"}})", "minmax, clamp or none"},
+        {"bad input range", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"range":100},"output":{}})", "must be 1 (pixels 0..1) or 255"},
+        {"bad channel order", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"channel_order":"gbr"},"output":{}})", "must be rgb or bgr"},
+        {"bad output scale", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"scale":"big"}})", "\"scale\" must be a number"},
+        {"bad output index", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"index":-1}})", "\"index\" must be a whole number"},
+        {"unknown normalize", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"normalize":"log"}})", "minmax, clamp, sigmoid or none"},
         {"classes listed", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":["sky","person"],"class":"person"}})", nullptr},
         {"classes from config.json", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"config.json"}})", nullptr},
         {"classes config missing", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"classes":"nope.json"}})", "cannot open nope.json"},
@@ -62,6 +67,20 @@ int wmain(int argc, wchar_t** argv) {
         {"nhwc layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"nhwc"},"output":{"layout":"nhwc"}})", nullptr},
         {"unknown layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"chw"},"output":{}})", "must be nchw or nhwc"},
         {"class without classes", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"class":"a"}})", "needs \"output.classes\""},
+        {"adobe slot", R"({"id":"a","label":"x","adobe_slot":2,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", nullptr},
+        {"adobe slot out of range", R"({"id":"a","label":"x","adobe_slot":5,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", "\"adobe_slot\""},
+        {"mask input", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mask":"mask"},"output":{"channels":3}})", nullptr},
+        {"mask with grey output", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mask":"mask"},"output":{"channels":1}})", "needs \"channels\": 3"},
+        {"grey input", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"channels":1,"mean":[0.5],"std":[0.5]},"output":{}})", nullptr},
+        {"two input channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"channels":2},"output":{}})", "3 (colour) or 1 (grey)"},
+        {"mean of 2", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mean":[1,2]},"output":{}})", "array of 3 numbers"},
+        {"variants", R"({"id":"a","label":"x","variants":{"label":"Look","default":"B","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":{"gpu":"m2.onnx","cpu":"m.onnx"}}]},"input":{"resize":{"native":true}},"output":{}})", nullptr},
+        {"variants plus model", R"({"id":"a","label":"x","model":"m.onnx","variants":{"label":"Look","default":"B","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":{"gpu":"m2.onnx","cpu":"m.onnx"}}]},"input":{"resize":{"native":true}},"output":{}})", "not both"},
+        {"one variant", R"({"id":"a","label":"x","variants":{"models":[{"name":"A","model":"m.onnx"}]},"input":{"resize":{"native":true}},"output":{}})", "2 to 100"},
+        {"variant without name", R"({"id":"a","label":"x","variants":{"models":[{"model":"m.onnx"},{"name":"B","model":"m.onnx"}]},"input":{"resize":{"native":true}},"output":{}})", "name"},
+        {"variant file missing", R"({"id":"a","label":"x","variants":{"models":[{"name":"A","model":"m.onnx"},{"name":"B","model":"gone.onnx"}]},"input":{"resize":{"native":true}},"output":{}})", "model file not found"},
+        {"unknown default variant", R"({"id":"a","label":"x","variants":{"default":"C","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":"m.onnx"}]},"input":{"resize":{"native":true}},"output":{}})", "not one of the variants"},
+        {"variants plus classes", R"({"id":"a","label":"x","variants":{"models":[{"name":"A","model":"m.onnx"},{"name":"B","model":"m.onnx"}]},"input":{"resize":{"native":true}},"output":{"classes":["a","b"]}})", "cannot be combined with \"variants\""},
     };
     for (const Case& c : cases) {
         { std::ofstream(dir + L"\\manifest.json", std::ios::binary | std::ios::trunc) << c.json; }
@@ -79,6 +98,17 @@ int wmain(int argc, wchar_t** argv) {
         const bool ok = loadManifest(dir, m, err);
         expect(ok && m.classes.size() == 3 && m.classes[0] == "background" && m.classes[2] == "car" && m.defaultClass == 2 && m.outChannels == 3,
                "config.json id2label read in index order, default class by name");
+    }
+
+    {  // variants: popup names, default by name, per-variant GPU/CPU files
+        EffectManifest m;
+        std::string err;
+        { std::ofstream(dir + L"\\manifest.json", std::ios::binary | std::ios::trunc) << R"({"id":"a","label":"x","variants":{"label":"Look","default":"B","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":{"gpu":"m2.onnx","cpu":"m.onnx"}}]},"input":{"resize":{"native":true}},"output":{"channels":3}})"; }
+        const bool ok = loadManifest(dir, m, err);
+        expect(ok && m.variants.size() == 2 && m.hasChoice() && m.choiceLabel() == "Look" && m.choiceNames()[1] == "B" && m.defaultClass == 1 &&
+                   m.modelPath(true, 1).ends_with(L"m2.onnx") && m.modelPath(false, 1).ends_with(L"\\m.onnx") && m.modelPath(true, 7).ends_with(L"m2.onnx") &&
+                   m.modelGpu.ends_with(L"\\m.onnx"),
+               "variants: label, names, default, per-variant files, out-of-range clamps" + (ok ? "" : " -> " + err));
     }
 
     // 3. Duplicate ids: the first root wins, the second is reported

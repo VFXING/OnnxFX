@@ -1,0 +1,36 @@
+{
+  "id": "line-art",
+  "label": "OnnxFX Line Art",
+  "description": "Turns the frame into a drawing: dark lines on white (Informative Drawings). \"Fine\" draws thin, sketchy pencil lines with some shading; \"Bold\" draws fewer, cleaner outlines.",
+  "license": "MIT",
+  "source": "https://github.com/carolineec/informative-drawings (ONNX: https://huggingface.co/rocca/informative-drawings-line-art-onnx and https://huggingface.co/backnotprop/informative-drawings-image-to-opensketch-onnx)",
+  "variants": {
+    "label": "Style",
+    "models": [
+      {
+        "name": "Fine",
+        "model": "informative_drawings_lineart.onnx"
+      },
+      {
+        "name": "Bold",
+        "model": "informative_drawings_opensketch.onnx"
+      }
+    ]
+  },
+  "input": {
+    "resize": {
+      "short_side": 512,
+      "multiple_of": 8
+    },
+    "dims": {
+      "batch": "batch",
+      "height": "height",
+      "width": "width"
+    }
+  },
+  "output": {
+    "channels": 1,
+    "normalize": "clamp",
+    "view": "grey"
+  }
+}

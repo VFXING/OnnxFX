@@ -1,7 +1,12 @@
 #include "ort_loader.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
 #include <d3d12.h>
 #include <dxgi.h>
+#include <dxgi1_4.h>
 
 #include "dml_provider_factory.h"
 
@@ -12,6 +17,64 @@
 #pragma comment(lib, "d3d12.lib")
 
 namespace onnxfx {
+
+// IEEE half <-> float, round to nearest even; handles subnormals, infinities and NaN.
+static uint16_t floatToHalf(float f) {
+    uint32_t x;
+    memcpy(&x, &f, 4);
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    uint32_t mant = x & 0x7fffffu;
+    const int exp = (int)((x >> 23) & 0xff);
+    if (exp == 0xff) return (uint16_t)(sign | 0x7c00u | (mant ? 0x200u : 0));
+    int e = exp - 127 + 15;
+    if (e >= 0x1f) return (uint16_t)(sign | 0x7c00u);
+    if (e <= 0) {
+        if (e < -10) return (uint16_t)sign;
+        mant |= 0x800000u;
+        const int shift = 14 - e;
+        uint32_t h = mant >> shift;
+        const uint32_t rem = mant & ((1u << shift) - 1), half = 1u << (shift - 1);
+        if (rem > half || (rem == half && (h & 1))) ++h;
+        return (uint16_t)(sign | h);
+    }
+    uint32_t h = ((uint32_t)e << 10) | (mant >> 13);
+    const uint32_t rem = mant & 0x1fffu;
+    if (rem > 0x1000u || (rem == 0x1000u && (h & 1))) ++h;  // may carry into the exponent: still correct
+    return (uint16_t)(sign | h);
+}
+
+static float halfToFloat(uint16_t h) {
+    const uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
+    int exp = (h >> 10) & 0x1f;
+    uint32_t mant = h & 0x3ffu, x;
+    if (exp == 0) {
+        if (!mant) x = sign;
+        else {
+            exp = 1;
+            while (!(mant & 0x400u)) mant <<= 1, --exp;
+            mant &= 0x3ffu;
+            x = sign | ((uint32_t)(exp - 15 + 127) << 23) | (mant << 13);
+        }
+    } else if (exp == 0x1f) x = sign | 0x7f800000u | (mant << 13);
+    else x = sign | ((uint32_t)(exp - 15 + 127) << 23) | (mant << 13);
+    float f;
+    memcpy(&f, &x, 4);
+    return f;
+}
+
+static const char* typeName(int t) {
+    switch (t) {
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: return "float32";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16: return "float16";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE: return "float64";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8: return "uint8";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8: return "int8";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: return "int32";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64: return "int64";
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL: return "bool";
+        default: return "other";
+    }
+}
 
 static std::string fileVersion(const std::wstring& path) {
     DWORD dummy = 0;
@@ -106,6 +169,8 @@ bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice
     factory->Release();
     ID3D12Device* d3d = nullptr;
     HRESULT hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&d3d);
+    IDXGIAdapter3* adapter3 = nullptr;
+    if (SUCCEEDED(hr) && FAILED(adapter->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&adapter3))) adapter3 = nullptr;
     adapter->Release();
     if (FAILED(hr)) {
         err = "D3D12CreateDevice failed, hr=" + std::to_string((long)hr);
@@ -131,9 +196,18 @@ bool createDmlDevice(const std::wstring& dmlDllPath, int adapterIndex, DmlDevice
     }
     out.dmlDevice = dev;
     out.queue = queue;
+    out.adapter = adapter3;  // kept for the life of the process, like the device
     out.description = "own DirectML device on " + narrow(desc.Description) + " from " + narrow(modulePath(dml)) +
                       " (file version " + fileVersion(modulePath(dml)) + ")";
     return true;
+}
+
+bool gpuMemoryInfo(const DmlDevice& dev, uint64_t& usage, uint64_t& budget) {
+    if (!dev.adapter) return false;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(static_cast<IDXGIAdapter3*>(dev.adapter)->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
+    usage = info.CurrentUsage, budget = info.Budget;
+    return budget > 0;
 }
 
 bool loadOrt(const std::wstring& dllPath, OrtRuntime& rt, std::string& err) {
@@ -180,7 +254,7 @@ bool OnnxModel::check(OrtStatus* s, std::string& err) {
 
 bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const OpenOptions& opt, std::string& err) {
     api_ = rt.api;
-    if (!env_ && !check(api_->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "onnxfx", &env_), err)) return false;
+    if (!env_ && !check(api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "onnxfx", &env_), err)) return false;  // warnings (e.g. weights listed as graph inputs in old exports) would go to the host's console
     OrtSessionOptions* opts = nullptr;
     if (!check(api_->CreateSessionOptions(&opts), err)) return false;
     api_->SetIntraOpNumThreads(opts, opt.cpuThreads);
@@ -213,48 +287,222 @@ bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const 
 
     OrtAllocator* alloc = nullptr;
     if (!check(api_->GetAllocatorWithDefaultOptions(&alloc), err)) return false;
-    char* name = nullptr;
-    if (!check(api_->SessionGetInputName(session_, 0, alloc, &name), err)) return false;
-    inName_ = name;
-    api_->AllocatorFree(alloc, name);
-    if (!check(api_->SessionGetOutputName(session_, 0, alloc, &name), err)) return false;
-    outName_ = name;
-    api_->AllocatorFree(alloc, name);
+    // Name, element type and declared dims of input or output i.
+    auto io = [&](bool input, size_t i, std::string& nm, int& type, std::vector<int64_t>& dims) {
+        char* name = nullptr;
+        if (!check(input ? api_->SessionGetInputName(session_, i, alloc, &name) : api_->SessionGetOutputName(session_, i, alloc, &name), err))
+            return false;
+        nm = name;
+        api_->AllocatorFree(alloc, name);
+        OrtTypeInfo* ti = nullptr;
+        if (!check(input ? api_->SessionGetInputTypeInfo(session_, i, &ti) : api_->SessionGetOutputTypeInfo(session_, i, &ti), err))
+            return false;
+        const OrtTensorTypeAndShapeInfo* tsi = nullptr;
+        ONNXTensorElementDataType et = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+        size_t rank = 0;
+        bool ok = check(api_->CastTypeInfoToTensorInfo(ti, &tsi), err) && tsi && check(api_->GetTensorElementType(tsi, &et), err) &&
+                  check(api_->GetDimensionsCount(tsi, &rank), err);
+        if (ok) {
+            dims.assign(rank, 0);
+            ok = check(api_->GetDimensions(tsi, dims.data(), rank), err);
+        }
+        api_->ReleaseTypeInfo(ti);
+        if (!ok && err.empty()) err = std::string(input ? "input " : "output ") + nm + " is not a tensor";
+        type = (int)et;
+        return ok;
+    };
+    auto shapeText = [](const std::vector<int64_t>& d) {
+        std::string s = "[";
+        for (size_t i = 0; i < d.size(); ++i) s += (i ? "," : "") + (d[i] < 0 ? std::string("?") : std::to_string(d[i]));
+        return s + "]";
+    };
+    size_t nIn = 0, nOut = 0;
+    if (!check(api_->SessionGetInputCount(session_, &nIn), err) || !check(api_->SessionGetOutputCount(session_, &nOut), err)) return false;
+    describe_.clear(), inName_.clear(), maskName_.clear();
+    for (size_t i = 0; i < nIn; ++i) {
+        std::string nm;
+        int t;
+        std::vector<int64_t> d;
+        if (!io(true, i, nm, t, d)) return false;
+        describe_ += (i ? ", " : "inputs: ") + nm + " " + typeName(t) + shapeText(d);
+        if (!opt.maskInput.empty() && nm == opt.maskInput) maskName_ = nm, maskType_ = t, maskDims_ = d;
+        else if (inName_.empty() || i == 0) inName_ = nm, inType_ = t, inDims_ = d;
+    }
+    if (!opt.maskInput.empty()) {
+        if (nIn != 2 || maskName_.empty()) {
+            err = "the manifest names a mask input \"" + opt.maskInput + "\": the model needs exactly two inputs, the image and that one (" +
+                  describe_ + ")";
+            return false;
+        }
+        if (maskType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && maskType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+            err = std::string("the mask input must be float32 or float16, it is ") + typeName(maskType_);
+            return false;
+        }
+        if (maskDims_.size() != inDims_.size()) {
+            err = "the mask input " + shapeText(maskDims_) + " must have as many dimensions as the image " + shapeText(inDims_);
+            return false;
+        }
+    } else if (nIn != 1) {
+        err = "the model has " + std::to_string(nIn) + " inputs (" + describe_ + "); OnnxFX feeds exactly one image " +
+              "(an inpainting model's mask input can be named with \"input.mask\")";
+        return false;
+    }
+    if (inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 &&
+        inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE && inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8 &&
+        inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8) {
+        err = std::string("unsupported input type ") + typeName(inType_);
+        return false;
+    }
+    if (inDims_.size() != 3 && inDims_.size() != 4) {
+        err = "the input must have 3 or 4 dimensions, it has " + std::to_string(inDims_.size()) + " " + shapeText(inDims_);
+        return false;
+    }
+    int pick = -1;
+    for (size_t i = 0; i < nOut; ++i) {
+        std::string nm;
+        int t;
+        std::vector<int64_t> d;
+        if (!io(false, i, nm, t, d)) return false;
+        describe_ += std::string(i ? ", " : "; outputs: ") + nm + " " + typeName(t) + shapeText(d);
+        if (opt.outputName.empty() ? (int)i == opt.outputIndex : nm == opt.outputName) pick = (int)i, outName_ = nm;
+    }
+    if (pick < 0) {
+        err = (opt.outputName.empty() ? "no output number " + std::to_string(opt.outputIndex) : "no output named \"" + opt.outputName + "\"") +
+              " (" + describe_ + ")";
+        return false;
+    }
+    return true;
+}
+
+bool OnnxModel::fixedInputSize(bool nhwc, int& w, int& h) const {
+    if (inDims_.size() < 3) return false;
+    const size_t r = inDims_.size();
+    const int64_t hh = nhwc ? inDims_[r - 3] : inDims_[r - 2], ww = nhwc ? inDims_[r - 2] : inDims_[r - 1];
+    if (hh <= 0 || ww <= 0) return false;
+    w = (int)ww, h = (int)hh;
     return true;
 }
 
 bool OnnxModel::runRaw(const float* data, const std::vector<int64_t>& shape, std::vector<float>& out,
-                       std::vector<int64_t>& outShape, std::string& err) {
+                       std::vector<int64_t>& outShape, std::string& err, const float* mask) {
     size_t count = 1;
     for (int64_t d : shape) count *= (size_t)d;
+    std::vector<int64_t> feedShape = shape;
+    if (inDims_.size() == 3 && feedShape.size() == 4 && feedShape[0] == 1) feedShape.erase(feedShape.begin());
+    // Convert to the model's input type.
+    std::vector<uint8_t> conv;
+    const void* feed = data;
+    size_t bytes = count * sizeof(float);
+    switch (inType_) {
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16: {
+            conv.resize(count * 2);
+            auto* p = (uint16_t*)conv.data();
+            for (size_t i = 0; i < count; ++i) p[i] = floatToHalf(data[i]);
+            feed = p, bytes = count * 2;
+            break;
+        }
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE: {
+            conv.resize(count * 8);
+            auto* p = (double*)conv.data();
+            for (size_t i = 0; i < count; ++i) p[i] = data[i];
+            feed = p, bytes = count * 8;
+            break;
+        }
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8: {
+            const bool u = inType_ == ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8;
+            conv.resize(count);
+            for (size_t i = 0; i < count; ++i) {
+                const float v = std::round(data[i]);
+                conv[i] = u ? (uint8_t)std::clamp(v, 0.0f, 255.0f) : (uint8_t)(int8_t)std::clamp(v, -128.0f, 127.0f);
+            }
+            feed = conv.data(), bytes = count;
+            break;
+        }
+        default: break;
+    }
     OrtMemoryInfo* mem = nullptr;
     if (!check(api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem), err)) return false;
     OrtValue* inVal = nullptr;
-    bool ok = check(api_->CreateTensorWithDataAsOrtValue(mem, (void*)data, count * sizeof(float), shape.data(),
-                                                         shape.size(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inVal),
+    bool ok = check(api_->CreateTensorWithDataAsOrtValue(mem, (void*)feed, bytes, feedShape.data(), feedShape.size(),
+                                                         (ONNXTensorElementDataType)inType_, &inVal),
                     err);
     api_->ReleaseMemoryInfo(mem);
     if (!ok) return false;
 
-    const char* inNames[] = {inName_.c_str()};
+    // The mask: one channel, the image's layout and size (NCHW [1,1,h,w] or NHWC [1,h,w,1]).
+    OrtValue* maskVal = nullptr;
+    std::vector<uint16_t> maskHalf;
+    if (!maskName_.empty()) {
+        if (!mask) {
+            api_->ReleaseValue(inVal);
+            err = "the model needs a mask";
+            return false;
+        }
+        std::vector<int64_t> ms = feedShape;
+        const size_t r = ms.size();
+        const bool nhwc = r >= 3 && ms[r - 1] <= 4 && ms[r - 3] > 4;
+        (nhwc ? ms[r - 1] : ms[r - 3]) = 1;
+        size_t mc = 1;
+        for (int64_t d : ms) mc *= (size_t)d;
+        const void* mfeed = mask;
+        size_t mbytes = mc * sizeof(float);
+        if (maskType_ == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+            maskHalf.resize(mc);
+            for (size_t i = 0; i < mc; ++i) maskHalf[i] = floatToHalf(mask[i]);
+            mfeed = maskHalf.data(), mbytes = mc * 2;
+        }
+        if (!check(api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem), err)) {
+            api_->ReleaseValue(inVal);
+            return false;
+        }
+        ok = check(api_->CreateTensorWithDataAsOrtValue(mem, (void*)mfeed, mbytes, ms.data(), ms.size(), (ONNXTensorElementDataType)maskType_,
+                                                        &maskVal),
+                   err);
+        api_->ReleaseMemoryInfo(mem);
+        if (!ok) {
+            api_->ReleaseValue(inVal);
+            return false;
+        }
+    }
+    const char* inNames[] = {inName_.c_str(), maskName_.c_str()};
+    const OrtValue* inVals[] = {inVal, maskVal};
     const char* outNames[] = {outName_.c_str()};
     OrtValue* outVal = nullptr;
-    ok = check(api_->Run(session_, nullptr, inNames, &inVal, 1, outNames, 1, &outVal), err);
+    ok = check(api_->Run(session_, nullptr, inNames, inVals, maskVal ? 2 : 1, outNames, 1, &outVal), err);
     api_->ReleaseValue(inVal);
+    if (maskVal) api_->ReleaseValue(maskVal);
     if (!ok) return false;
 
     OrtTensorTypeAndShapeInfo* info = nullptr;
     size_t outCount = 0, rank = 0;
+    ONNXTensorElementDataType et = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     ok = check(api_->GetTensorTypeAndShape(outVal, &info), err) && check(api_->GetTensorShapeElementCount(info, &outCount), err) &&
-         check(api_->GetDimensionsCount(info, &rank), err);
+         check(api_->GetDimensionsCount(info, &rank), err) && check(api_->GetTensorElementType(info, &et), err);
     if (ok) {
         outShape.assign(rank, 0);
         ok = check(api_->GetDimensions(info, outShape.data(), rank), err);
     }
     if (info) api_->ReleaseTensorTypeAndShapeInfo(info);
-    float* res = nullptr;
-    if (ok) ok = check(api_->GetTensorMutableData(outVal, (void**)&res), err);
-    if (ok) out.assign(res, res + outCount);
+    void* res = nullptr;
+    if (ok) ok = check(api_->GetTensorMutableData(outVal, &res), err);
+    if (ok) {
+        out.resize(outCount);
+        auto conv = [&](auto* p) { for (size_t i = 0; i < outCount; ++i) out[i] = (float)p[i]; };
+        switch (et) {
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: memcpy(out.data(), res, outCount * sizeof(float)); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16:
+                for (size_t i = 0; i < outCount; ++i) out[i] = halfToFloat(((const uint16_t*)res)[i]);
+                break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE: conv((const double*)res); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8: conv((const uint8_t*)res); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8: conv((const int8_t*)res); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: conv((const int32_t*)res); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64: conv((const int64_t*)res); break;
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL: conv((const bool*)res); break;
+            default: err = std::string("unsupported output type ") + typeName(et), ok = false;
+        }
+    }
     api_->ReleaseValue(outVal);
     return ok;
 }

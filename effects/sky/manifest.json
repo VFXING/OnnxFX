@@ -1,0 +1,15 @@
+{
+  "id": "sky-matte",
+  "label": "OnnxFX Sky Matte",
+  "description": "A matte of the sky, for sky replacement and grading (U2-Net trained for sky segmentation). Soft edges; water that mirrors the sky can count as sky, and thin poles and wires are lost.",
+  "license": "MIT",
+  "source": "https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing (ONNX: https://huggingface.co/JianyuanWang/skyseg), converted to float16 by tools/prepare_model.py",
+  "model": "skyseg_fp16.onnx",
+  "input": {
+    "resize": { "width": 320, "height": 320 },
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225],
+    "dims": null
+  },
+  "output": { "channels": 1, "normalize": "clamp", "view": "alpha" }
+}
