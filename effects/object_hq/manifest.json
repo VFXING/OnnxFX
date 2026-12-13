@@ -1,0 +1,30 @@
+{
+  "id": "object-matte-hq",
+  "label": "OnnxFX Object Matte HQ",
+  "description": "High-quality matte of the main subject, whatever it is (BiRefNet lite). Slow: about 2 s per 1080p frame on an RTX 3060 Ti; for final renders.",
+  "license": "MIT",
+  "source": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX (upstream: https://github.com/ZhengPeng7/BiRefNet)",
+  "model": "birefnet_lite_fp16.onnx",
+  "input": {
+    "resize": {
+      "width": 1024,
+      "height": 1024
+    },
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "dims": null
+  },
+  "output": {
+    "channels": 1,
+    "normalize": "sigmoid",
+    "view": "alpha"
+  }
+}

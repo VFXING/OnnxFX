@@ -1,15 +1,30 @@
 {
   "id": "object-matte",
   "label": "OnnxFX Object Matte",
-  "description": "Separates the main subject from the background, whatever it is: a person, a product, an animal or a vehicle (BiRefNet lite).",
-  "license": "MIT",
-  "source": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX (upstream: https://github.com/ZhengPeng7/BiRefNet)",
-  "model": "birefnet_lite_fp16.onnx",
+  "description": "Separates the main subject from the background, whatever it is: a person, a product, an animal or a vehicle (U2-Net salient object detection). Fast; for finer edges use Object Matte HQ.",
+  "license": "Apache-2.0",
+  "source": "https://github.com/xuebinqin/U-2-Net (ONNX: https://github.com/danielgatis/rembg, MIT), converted to float16 by tools/convert_fp16.py",
+  "model": "u2net_fp16.onnx",
   "input": {
-    "resize": { "width": 1024, "height": 1024 },
-    "mean": [0.485, 0.456, 0.406],
-    "std": [0.229, 0.224, 0.225],
+    "resize": {
+      "width": 320,
+      "height": 320
+    },
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
     "dims": null
   },
-  "output": { "channels": 1, "normalize": "sigmoid", "view": "alpha" }
+  "output": {
+    "channels": 1,
+    "normalize": "clamp",
+    "view": "alpha"
+  }
 }
