@@ -15,19 +15,27 @@ import numpy as np
 import onnx
 
 
-def make_dynamic(m):
+def make_dynamic(m, scales=None):
     """Renames the input's and outputs' height/width to symbolic dims; returns the model."""
     g = m.graph
     inits = {i.name for i in g.initializer}
     inp = [i for i in g.input if i.name not in inits][0]
     nhwc = inp.type.tensor_type.shape.dim[-1].dim_value == 3
+    hi, wi = (-3, -2) if nhwc else (-2, -1)
+    in_hw = (inp.type.tensor_type.shape.dim[hi].dim_value, inp.type.tensor_type.shape.dim[wi].dim_value)
+    scales = {} if scales is None else scales  # output name -> (height, width) scale against the input
     for v in [inp] + list(g.output):
         d = v.type.tensor_type.shape.dim
         if len(d) < 3:
             continue
-        hi, wi = (-3, -2) if nhwc else (-2, -1)
+        hw = (d[hi].dim_value, d[wi].dim_value)
+        same = v is inp or hw == in_hw or not all(in_hw) or not all(hw)
+        if v is not inp:
+            scales[v.name] = (1.0, 1.0) if same else (hw[0] / in_hw[0], hw[1] / in_hw[1])
         d[hi].ClearField("dim_value"), d[wi].ClearField("dim_value")
-        d[hi].dim_param, d[wi].dim_param = "height", "width"
+        # An output of another size (an upscaler's) gets its own names: ONNX Runtime may treat equal
+        # names as equal sizes.
+        d[hi].dim_param, d[wi].dim_param = ("height", "width") if same else ("out_height", "out_width")
     del g.value_info[:]
     return m
 
@@ -38,7 +46,8 @@ def main():
     ap.add_argument("dst")
     ap.add_argument("--check", default="360x640", help="HxW to test at (default 360x640)")
     a = ap.parse_args()
-    m = make_dynamic(onnx.load(a.src))
+    scales = {}
+    m = make_dynamic(onnx.load(a.src), scales)
     g = m.graph
     inits = {i.name for i in g.initializer}
     inp = [i for i in g.input if i.name not in inits][0]
@@ -52,7 +61,10 @@ def main():
         shape = [1, h, w, 3] if nhwc else [1, 3, h, w]
         outs = s.run(None, {inp.name: np.random.rand(*shape).astype(np.float32)})
         print(f"check at {h}x{w}: outputs {[o.shape for o in outs]}")
-        ok = all((o.shape[-3:-1] if nhwc else o.shape[-2:]) == (h, w) for o in outs if o.ndim >= 3)
+        names = [o.name for o in s.get_outputs()]
+        ok = all((o.shape[-3:-1] if nhwc else o.shape[-2:]) ==
+                 (round(h * scales.get(n, (1, 1))[0]), round(w * scales.get(n, (1, 1))[1]))
+                 for n, o in zip(names, outs) if o.ndim >= 3)
         print("PASS: the output follows the input size" if ok else "FAIL: the output size does not follow the input")
         sys.exit(0 if ok else 1)
 

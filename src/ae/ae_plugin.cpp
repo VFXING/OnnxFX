@@ -50,7 +50,7 @@ struct Slot {
     const char* entry;
     int custom = 0;
 };
-constexpr std::array<Slot, 13> kSlots = {{
+constexpr std::array<Slot, 14> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
@@ -64,6 +64,7 @@ constexpr std::array<Slot, 13> kSlots = {{
     {nullptr, "OnnxFX Custom 3", "OnnxFX Custom 3", "EntryCustom3", 3},
     {nullptr, "OnnxFX Custom 4", "OnnxFX Custom 4", "EntryCustom4", 4},
     {"remove", "OnnxFX Remove", "OnnxFX Remove", "EntryRemove"},  // appended: slot numbers above stay
+    {"upscale", "OnnxFX Upscale", "OnnxFX Upscale", "EntryUpscale"},
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
@@ -398,6 +399,7 @@ ONNXFX_ENTRY(EntryCustom2, 9)
 ONNXFX_ENTRY(EntryCustom3, 10)
 ONNXFX_ENTRY(EntryCustom4, 11)
 ONNXFX_ENTRY(EntryRemove, 12)
+ONNXFX_ENTRY(EntryUpscale, 13)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,

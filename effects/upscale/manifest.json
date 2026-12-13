@@ -1,0 +1,20 @@
+{
+  "id": "upscale",
+  "label": "OnnxFX Upscale",
+  "description": "Restores detail in footage that was scaled up: a clip smaller than the frame, or a zoom. It shrinks the frame by the chosen factor, then rebuilds it at full size with Real-ESRGAN. Pick the factor closest to how much the footage was enlarged.",
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/xinntao/Real-ESRGAN (realesr-general-x4v3), ONNX export by Qualcomm AI Hub (https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3), made size-free by tools/make_dynamic.py",
+  "variants": {
+    "label": "Enlarged by",
+    "default": "4x",
+    "models": [
+      { "name": "2x", "model": { "gpu": "realesr_general_x4v3_fp16.onnx", "cpu": "realesr_general_x4v3_fp32.onnx" }, "divide": 2 },
+      { "name": "4x", "model": { "gpu": "realesr_general_x4v3_fp16.onnx", "cpu": "realesr_general_x4v3_fp32.onnx" }, "divide": 4 }
+    ]
+  },
+  "input": {
+    "resize": { "divide": 4 },
+    "dims": { "batch": "", "height": "height", "width": "width" }
+  },
+  "output": { "channels": 3, "normalize": "clamp" }
+}

@@ -76,7 +76,7 @@ int wmain(int argc, wchar_t** argv) {
     printf("private ORT %s\n", rt.version.c_str());
 
     int mw, mh;
-    modelInputSize(fx, w, h, mw, mh);
+    modelInputSize(fx, w, h, mw, mh, fx.variantOf(a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass));
     OpenOptions opt;
     if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
     opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex, opt.maskInput = fx.maskInput;

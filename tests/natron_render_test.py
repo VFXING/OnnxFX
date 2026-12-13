@@ -35,6 +35,8 @@ cases = [("com.onnxfx.object-matte", None, "object_matte"),
          ("com.onnxfx.style", 0, "style_mosaic"),
          ("com.onnxfx.style", 3, "style_udnie"),
          ("com.onnxfx.matte", None, "person_matte"),
+         ("com.onnxfx.upscale", 0, "upscale_2x"),
+         ("com.onnxfx.upscale", 1, "upscale_4x"),
          # needs a source with a transparent hole (e.g. a PNG with alpha) and effects/remove's model
          ("com.onnxfx.remove", None, "remove")]
 
