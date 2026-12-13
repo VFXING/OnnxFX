@@ -1,0 +1,41 @@
+name: Bug or test report
+description: Something fails, looks wrong or is slow; or a host or GPU that works
+labels: [report]
+body:
+  - type: markdown
+    attributes:
+      value: Reports from hosts and GPUs not tested yet are welcome even when everything works.
+  - type: input
+    id: host
+    attributes:
+      label: Host and version
+      placeholder: After Effects 2027 (27.0), DaVinci Resolve Studio 20.1, Natron 2.5 ...
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver version
+      placeholder: NVIDIA RTX 3060 Ti, driver 581.57
+    validations:
+      required: true
+  - type: input
+    id: onnxfx
+    attributes:
+      label: OnnxFX version and install
+      placeholder: 0.1.0, installer (or zip, or built from source at commit ...)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did, what happened, what you expected
+      description: The effect and its settings, the clip's size and frame rate. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the end of %TEMP%\OnnxFX\onnxfx.log (paste %TEMP%\OnnxFX into the Explorer address bar), or attach the file.
+      render: text

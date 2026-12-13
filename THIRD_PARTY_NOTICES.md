@@ -17,7 +17,7 @@ each under its own licence.
 | Fast neural style (Mosaic, Candy, Rain Princess, Udnie, Pointillism) from the [ONNX Model Zoo](https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style), trained with [pytorch/examples](https://github.com/pytorch/examples/tree/main/fast_neural_style) | — | BSD-3-Clause | downloaded and converted by `scripts/get_models.ps1` | `effects/style/*.onnx` |
 | Sky segmentation by [xiongzhu666](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) (a U²-Net), ONNX copy by [Jianyuan Wang](https://huggingface.co/JianyuanWang/skyseg), converted to float16 | — | MIT | downloaded and converted by `scripts/get_models.ps1` | `effects/sky/*.onnx` |
 | [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet), ONNX export by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | — | MIT | downloaded by `scripts/get_models.ps1` (not in the release) | `effects/object_hq/*.onnx` |
-| [LaMa](https://github.com/advimman/lama) (big-lama), ONNX export by [Carve](https://huggingface.co/Carve/LaMa-ONNX) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1` (not in the release); MatMuls rewritten by `tools/lower_rank.py` | `effects/remove/*.onnx` |
+| [LaMa](https://github.com/advimman/lama) (big-lama), ONNX export by [Carve](https://huggingface.co/Carve/LaMa-ONNX) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1`; in the release only as the separate Remove add-on zip; MatMuls rewritten by `tools/lower_rank.py` | `effects/remove/*.onnx` |
 
 `scripts/setup_deps.ps1` copies the ONNX Runtime and DirectML licence texts to
 `third_party/onnxruntime/licenses/`. The licence texts of the MIT and BSD models, with their copyright

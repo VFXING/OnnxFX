@@ -1,0 +1,22 @@
+name: Model or effect idea
+description: An ONNX model that would make a good effect, or a manifest you made
+labels: [model]
+body:
+  - type: input
+    id: link
+    attributes:
+      label: Link to the model
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence of the weights (not only of the code)
+      description: Effects in the release need a permissive licence such as Apache-2.0, MIT or BSD.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What the effect would do, and what you tried
+      description: If you ran tools\inspect_model.py, paste its output; if you made a manifest that works, paste it.

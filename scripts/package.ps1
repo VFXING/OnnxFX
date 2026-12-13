@@ -2,6 +2,7 @@
 #   dist\OnnxFX-<version>-win64.zip        the OpenFX bundle, for a manual install
 #   dist\OnnxFX-<version>-win64-adobe.zip  the After Effects / Premiere Pro folder, for a manual install
 #   dist\OnnxFX-<version>-win64-setup.exe  Inno Setup 6 installer with both, each one optional
+#   dist\OnnxFX-<version>-remove-addon.zip  the Remove effect (208 MB model), unzipped into %APPDATA%\OnnxFX\effects
 # The Adobe plug-in needs the After Effects SDK at build time (see CMakeLists.txt, AE_SDK_DIR).
 # The release bundle has the shipped effects only (not the Probe test effect) and the licence texts.
 param([string]$Version = '0.1.0')
@@ -52,5 +53,31 @@ $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\I
 if (-not $iscc) { throw 'Inno Setup 6 not found (https://jrsoftware.org/isinfo.php)' }
 & $iscc /Q "/DMyVersion=$Version" "/DBundleDir=$bundle" "/DAdobeSrc=$adobe" "/O$dist" (Join-Path $root 'installer\onnxfx.iss')
 if ($LASTEXITCODE) { throw 'installer build failed' }
+
+# Remove is too big for the installer: it ships as an add-on folder for %APPDATA%\OnnxFX\effects,
+# where both plug-ins look for effects (OpenFX lists it by name, After Effects and Premiere Pro fill
+# their OnnxFX Remove slot from it).
+$addon = Join-Path $dist 'OnnxFX-Remove-addon'
+if (Test-Path $addon) { Remove-Item -Recurse -Force $addon }   # our own build output only
+$zipRemove = Join-Path $dist "OnnxFX-$Version-remove-addon.zip"
+if (Test-Path $zipRemove) { Remove-Item $zipRemove }
+if (Test-Path (Join-Path $root 'effects\remove\lama_dml.onnx')) {
+    Copy-Item -Recurse (Join-Path $root 'effects\remove') "$addon\remove"
+    Copy-Item (Join-Path $root 'third_party\model-licenses\LaMa-LICENSE.txt') "$addon\remove"
+    @(
+        'OnnxFX Remove add-on'
+        ''
+        'Needs OnnxFX ' + $Version + ' installed. Unzip so that this folder becomes'
+        '  %APPDATA%\OnnxFX\effects\remove'
+        '(paste %APPDATA%\OnnxFX\effects into the Explorer address bar; create the folders if missing),'
+        'then restart your video editor.'
+        ''
+        'Use: in After Effects or Premiere Pro, draw a mask around the object, set it to Subtract,'
+        'and apply OnnxFX Remove (in OpenFX hosts, give it an image whose alpha is 0 over the object).'
+        'The transparent part is filled from its surroundings.'
+        'Model: LaMa (Apache-2.0), see LaMa-LICENSE.txt.'
+    ) | Set-Content -Encoding ascii "$addon\remove\README.txt"
+    Compress-Archive -Path "$addon\remove" -DestinationPath $zipRemove -CompressionLevel Optimal
+} else { Write-Warning 'effects\remove has no model (run get_models.ps1): no Remove add-on built' }
 
 Get-ChildItem $dist -File | ForEach-Object { '{0}  {1:N0} bytes  SHA-256 {2}' -f $_.Name, $_.Length, (Get-FileHash $_.FullName).Hash }

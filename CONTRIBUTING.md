@@ -6,7 +6,10 @@ OnnxFX is early, so the most useful contributions right now are:
   `%TEMP%\OnnxFX\onnxfx.log`. A report from an untested host (Resolve Studio, Fusion, Nuke, Vegas,
   Natron) is valuable even when everything works.
 - **Models.** If you have an ONNX vision model with a permissive licence that would make a good effect,
-  open an issue with a link, its licence and its input and output shapes.
+  open an issue with a link and its licence. Run `tools\inspect_model.py` on it first and paste the
+  output; if you got it working, a pull request with the manifest (not the model file) and a
+  `get_models.ps1` entry is welcome. The weights' licence must allow redistribution: Apache-2.0, MIT,
+  BSD or similar, not non-commercial ones.
 
 For code changes, please open an issue first if the change is bigger than a small fix, so we can agree
 on the approach before you spend time on it.
