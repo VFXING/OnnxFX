@@ -2,6 +2,8 @@
 //
 //   "C:\Program Files\Adobe\Adobe After Effects 2027\Support Files\AfterFX.exe" -r E:\OnnxFX\tests\ae_render_test.jsx
 //
+// Options (environment variables): ONNXFX_AE_BPC = 8 (default), 16 or 32 bits per channel;
+// ONNXFX_AE_ONLY = effect names to test, comma-separated; ONNXFX_AE_CUSTOM = 1 adds the Custom slots.
 // Needs Edit > Settings > Scripting & Expressions > "Allow Scripts to Write Files and Access Network".
 // Reads the clip and output folder from %ONNXFX_AE_CLIP% and %ONNXFX_AE_OUT% (defaults below), makes a
 // 1920x1080 comp per case, renders 3 frames through the render queue with the default output module
@@ -39,6 +41,13 @@
         ["OnnxFX Edges", null, null],
         ["OnnxFX Sky Matte", null, null]
     ];
+    // ONNXFX_AE_ONLY: a comma-separated list of effect names to keep (e.g. "OnnxFX Person Matte,OnnxFX Style").
+    var only = $.getenv("ONNXFX_AE_ONLY");
+    if (only) {
+        var keep = [];
+        for (var k = 0; k < cases.length; k++) if (("," + only + ",").indexOf("," + cases[k][0] + ",") >= 0) keep.push(cases[k]);
+        cases = keep;
+    }
     // With ONNXFX_AE_CUSTOM=1, also the Custom slots (give them models with "adobe_slot" first).
     if ($.getenv("ONNXFX_AE_CUSTOM") === "1")
         cases = cases.concat([["OnnxFX Custom 1", null, null], ["OnnxFX Custom 2", "Class / style", 1],
@@ -48,6 +57,9 @@
     try {
         step = "new project"; say(step);
         app.newProject();
+        var bpc = parseInt($.getenv("ONNXFX_AE_BPC") || "8", 10);  // 8, 16 or 32 bits per channel
+        app.project.bitsPerChannel = bpc;
+        say("project: " + app.project.bitsPerChannel + " bits per channel");
         step = "import " + clipPath; say(step);
         var footage = app.project.importFile(new ImportOptions(new File(clipPath)));
         say("clip: " + clipPath + " " + footage.width + "x" + footage.height);

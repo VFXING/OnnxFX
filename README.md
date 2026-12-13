@@ -127,7 +127,7 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 | Natron 2.5, Windows | Tested with the command-line renderer (`tests/natron_render_test.py`): all effects and their Style and Line Art choices on the GPU, and temporal smoothing on an image sequence |
 | Other OpenFX hosts (Fusion, Nuke, Vegas) | Not tested yet |
 | macOS | Not built yet (needs a Core ML path) |
-| After Effects 2027, Windows | Tested: all eight effects and every Style, Line Art and Class choice render on the GPU (`tests/ae_render_test.jsx` renders them through the render queue without the mouse); Depth, Person Matte, Selfie Parts and Line Art also with temporal smoothing. 1080p preview with Person Matte: 16.7 frames/s with Strong smoothing |
+| After Effects 2027, Windows | Tested: all eight effects and every Style, Line Art and Class choice render on the GPU (`tests/ae_render_test.jsx` renders them through the render queue without the mouse); Depth, Person Matte, Selfie Parts and Line Art also with temporal smoothing. 8-, 16- and 32-bit projects (in 32-bit ones AE gives the effect 16-bit pixels; mattes, depth and edges match the 8-bit render within 0.2 %). 1080p preview with Person Matte: 16.7 frames/s with Strong smoothing |
 | Premiere Pro 2027, Windows | Tested: Depth, Person Matte and Selfie Parts in playback and in an H.264 export. 1080p playback with Person Matte, Strong smoothing: about 33 frames/s. Object Matte, Style, Edges and Sky Matte are not tested in Premiere Pro yet |
 | Older After Effects and Premiere Pro versions | Not tested yet |
 
