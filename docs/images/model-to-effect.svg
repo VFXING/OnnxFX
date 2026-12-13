@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>OnnxFX: an ONNX model and a JSON manifest become a GPU effect in After Effects, Premiere Pro, DaVinci Resolve and other OpenFX hosts</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#f0b400"/>
+    </marker>
+    <marker id="s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6e7681"/>
+    </marker>
+  </defs>
+
+  <!-- card: solid, so it reads the same in GitHub's light and dark themes -->
+  <rect x="0.5" y="0.5" width="959" height="469" rx="14" fill="#0d1117" stroke="#30363d"/>
+
+  <!-- ===== 1. Your model ===== -->
+  <text x="28" y="44" font-size="13" font-weight="600" fill="#f0b400" letter-spacing="1.2">1 · YOUR MODEL</text>
+  <text x="28" y="66" font-size="12.5" fill="#8b949e">a folder: no C++, no rebuild</text>
+
+  <rect x="28" y="82" width="264" height="356" rx="10" fill="#161b22" stroke="#30363d"/>
+  <g font-family="Consolas, 'SFMono-Regular', Menlo, monospace" font-size="12.5">
+    <text x="44" y="108" fill="#e6edf3">effects\my_depth\</text>
+    <text x="58" y="130" fill="#8b949e">├ model.onnx</text>
+    <text x="58" y="150" fill="#8b949e">└ manifest.json</text>
+    <line x1="44" y1="166" x2="276" y2="166" stroke="#30363d"/>
+    <text x="44" y="190" fill="#8b949e">{</text>
+    <text x="54" y="210" fill="#79c0ff">"label"<tspan fill="#8b949e">: </tspan><tspan fill="#a5d6ff">"My Depth"</tspan><tspan fill="#8b949e">,</tspan></text>
+    <text x="54" y="230" fill="#79c0ff">"model"<tspan fill="#8b949e">: </tspan><tspan fill="#a5d6ff">"model.onnx"</tspan><tspan fill="#8b949e">,</tspan></text>
+    <text x="54" y="250" fill="#79c0ff">"input"<tspan fill="#8b949e">: {</tspan></text>
+    <text x="66" y="270" fill="#79c0ff">"resize"<tspan fill="#8b949e">: {</tspan><tspan fill="#79c0ff">"short_side"</tspan><tspan fill="#8b949e">: </tspan><tspan fill="#e6edf3">518</tspan><tspan fill="#8b949e">},</tspan></text>
+    <text x="66" y="290" fill="#79c0ff">"mean"<tspan fill="#8b949e">: [</tspan><tspan fill="#e6edf3">.485, .456, .406</tspan><tspan fill="#8b949e">],</tspan></text>
+    <text x="66" y="310" fill="#79c0ff">"std"<tspan fill="#8b949e">:  [</tspan><tspan fill="#e6edf3">.229, .224, .225</tspan><tspan fill="#8b949e">]</tspan></text>
+    <text x="54" y="330" fill="#8b949e">},</text>
+    <text x="54" y="350" fill="#79c0ff">"output"<tspan fill="#8b949e">: {</tspan></text>
+    <text x="66" y="370" fill="#79c0ff">"channels"<tspan fill="#8b949e">: </tspan><tspan fill="#e6edf3">1</tspan><tspan fill="#8b949e">,</tspan></text>
+    <text x="66" y="390" fill="#79c0ff">"normalize"<tspan fill="#8b949e">: </tspan><tspan fill="#a5d6ff">"minmax"</tspan></text>
+    <text x="54" y="410" fill="#8b949e">}</text>
+    <text x="44" y="428" fill="#8b949e">}</text>
+  </g>
+
+  <path d="M300,260 L334,260" stroke="#f0b400" stroke-width="2" fill="none" marker-end="url(#a)"/>
+
+  <!-- ===== 2. One engine ===== -->
+  <text x="344" y="44" font-size="13" font-weight="600" fill="#f0b400" letter-spacing="1.2">2 · ONE ENGINE, EVERY FRAME</text>
+  <text x="344" y="66" font-size="12.5" fill="#8b949e">the manifest says how to feed and read the model</text>
+
+  <g font-size="13">
+    <rect x="344" y="82" width="270" height="44" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="360" y="102" fill="#e6edf3">Frame from the host</text>
+    <text x="360" y="119" font-size="11.5" fill="#8b949e">float RGBA, any size, linear or display</text>
+
+    <rect x="344" y="140" width="270" height="44" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="360" y="160" fill="#e6edf3">Resize and normalise</text>
+    <text x="360" y="177" font-size="11.5" fill="#8b949e">size, mean, std, layout from the manifest</text>
+
+    <rect x="344" y="198" width="270" height="62" rx="8" fill="#1c1a10" stroke="#f0b400"/>
+    <text x="360" y="219" fill="#e6edf3" font-weight="600">ONNX Runtime 1.24, private copy</text>
+    <text x="360" y="237" font-size="11.5" fill="#c9b26a">own DirectML device on a DirectX 12 GPU</text>
+    <text x="360" y="252" font-size="11.5" fill="#8b949e">falls back to the CPU, then to pass-through</text>
+
+    <rect x="344" y="274" width="270" height="44" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="360" y="294" fill="#e6edf3">Read the output</text>
+    <text x="360" y="311" font-size="11.5" fill="#8b949e">matte, depth, classes or RGB; alpha cut-out</text>
+
+    <rect x="344" y="332" width="270" height="44" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="360" y="352" fill="#e6edf3">Optional smoothing, result cache</text>
+    <text x="360" y="369" font-size="11.5" fill="#8b949e">less flicker; seen frames come back instantly</text>
+
+    <rect x="344" y="390" width="270" height="44" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="360" y="410" fill="#e6edf3">Back to the host, at frame size</text>
+    <text x="360" y="427" font-size="11.5" fill="#8b949e">on the host's render thread</text>
+  </g>
+  <g stroke="#6e7681" stroke-width="1.5" marker-end="url(#s)">
+    <line x1="479" y1="126" x2="479" y2="138"/>
+    <line x1="479" y1="184" x2="479" y2="196"/>
+    <line x1="479" y1="260" x2="479" y2="272"/>
+    <line x1="479" y1="318" x2="479" y2="330"/>
+    <line x1="479" y1="376" x2="479" y2="388"/>
+  </g>
+
+  <path d="M622,260 L656,260" stroke="#f0b400" stroke-width="2" fill="none" marker-end="url(#a)"/>
+
+  <!-- ===== 3. In the host ===== -->
+  <text x="666" y="44" font-size="13" font-weight="600" fill="#f0b400" letter-spacing="1.2">3 · AN EFFECT IN YOUR EDITOR</text>
+  <text x="666" y="66" font-size="12.5" fill="#8b949e">two thin host layers over one engine</text>
+
+  <rect x="666" y="82" width="266" height="164" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="682" y="106" font-size="13.5" font-weight="600" fill="#e6edf3">OpenFX plug-in</text>
+  <text x="682" y="124" font-size="11.5" font-family="Consolas, 'SFMono-Regular', Menlo, monospace" fill="#8b949e">OnnxFX.ofx.bundle</text>
+  <text x="682" y="146" font-size="12" fill="#8b949e">every effect folder, under its own name</text>
+  <text x="682" y="174" font-size="13" fill="#e6edf3">DaVinci Resolve 20</text>
+  <text x="682" y="194" font-size="13" fill="#e6edf3">Natron 2.5</text>
+  <text x="682" y="222" font-size="12" fill="#6e7681">Fusion, Nuke, Vegas…</text>
+  <text x="682" y="238" font-size="11" fill="#6e7681">OpenFX, not tested yet</text>
+  <text x="916" y="174" font-size="11" fill="#3fb950" text-anchor="end">tested</text>
+  <text x="916" y="194" font-size="11" fill="#3fb950" text-anchor="end">tested</text>
+
+  <rect x="666" y="260" width="266" height="138" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="682" y="284" font-size="13.5" font-weight="600" fill="#e6edf3">Adobe plug-in</text>
+  <text x="682" y="302" font-size="11.5" font-family="Consolas, 'SFMono-Regular', Menlo, monospace" fill="#8b949e">OnnxFX.aex</text>
+  <text x="682" y="324" font-size="12" fill="#8b949e">your model as OnnxFX Custom 1 to 4</text>
+  <text x="682" y="352" font-size="13" fill="#e6edf3">After Effects 2027</text>
+  <text x="682" y="372" font-size="13" fill="#e6edf3">Premiere Pro 2027</text>
+  <text x="916" y="352" font-size="11" fill="#3fb950" text-anchor="end">tested</text>
+  <text x="916" y="372" font-size="11" fill="#3fb950" text-anchor="end">tested</text>
+
+  <text x="666" y="424" font-size="12" fill="#8b949e">Both layers call the same engine: the same</text>
+  <text x="666" y="440" font-size="12" fill="#8b949e">pre- and post-processing in every host.</text>
+</svg>
