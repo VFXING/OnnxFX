@@ -52,18 +52,21 @@ struct ModelSlot {
     OnnxModel* model = nullptr;  // intentionally never deleted at process exit
     int mw = 0, mh = 0;
     bool gpuFailed = false, failed = false;
+    bool onGpu = false;     // the open session is DirectML's
+    uint64_t lastUse = 0;   // gUseTick at the last run, for closing the least recently used session
     // The model's own input size when it declares a fixed one (0 until known). Read without the
     // lock before a frame is prepared; a stale 0 only costs one re-preparation under the lock.
     std::atomic<int> fixedW{0}, fixedH{0};
     ModelSlot() = default;
-    ModelSlot(ModelSlot&& o) noexcept : model(o.model), mw(o.mw), mh(o.mh), gpuFailed(o.gpuFailed), failed(o.failed),
-        fixedW(o.fixedW.load()), fixedH(o.fixedH.load()) {}
+    ModelSlot(ModelSlot&& o) noexcept : model(o.model), mw(o.mw), mh(o.mh), gpuFailed(o.gpuFailed), failed(o.failed), onGpu(o.onGpu),
+        lastUse(o.lastUse), fixedW(o.fixedW.load()), fixedH(o.fixedH.load()) {}
 };
 struct EffectState {
     std::vector<ModelSlot> slots;  // one per variant (one without variants); sized by setEffects
     int frames = 0;
 };
 std::vector<EffectState> gStates;
+uint64_t gUseTick = 0;  // under gOrtMutex
 
 // Model results, shared by all effects (own lock). ONNXFX_CACHE_MB, default 512.
 temporal::ResultCache gCache((size_t)std::clamp(std::stoll(env("ONNXFX_CACHE_MB", "512")), 0LL, 65536LL) << 20);
@@ -129,7 +132,7 @@ OnnxModel* ensureModel(size_t index, int variant, int mw, int mh) {
             log(fx.id + ": " + narrow(gpuFile.substr(gpuFile.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
                 m->provider() + " in " +
                 std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
-            st.model = m, st.mw = mw, st.mh = mh;
+            st.model = m, st.mw = mw, st.mh = mh, st.onGpu = true;
             return m;
         }
         log(fx.id + ": GPU OPEN FAILED (falling back to CPU): " + err);
@@ -146,8 +149,31 @@ OnnxModel* ensureModel(size_t index, int variant, int mw, int mh) {
         return nullptr;
     }
     log(fx.id + ": " + narrow(cpuFile.substr(cpuFile.find_last_of(L"\\") + 1)) + " " + size + " opened on CPU");
-    st.model = m, st.mw = mw, st.mh = mh;
+    st.model = m, st.mw = mw, st.mh = mh, st.onGpu = false;
     return m;
+}
+
+// Every open DirectML session keeps its buffers (a 720p style model: ~1.1 GB). When this process
+// uses more than ONNXFX_GPU_MEM_PCT (default 85) percent of the video memory Windows budgets for
+// it, close the least recently used sessions other than `keep`; they reopen when next needed.
+// Past the budget Windows pages to system memory and every model slows down several times.
+void trimGpuSessions(const ModelSlot* keep) {
+    static const double frac = std::clamp(std::stod(env("ONNXFX_GPU_MEM_PCT", "85")), 10.0, 100.0) / 100.0;
+    uint64_t usage = 0, budget = 0;
+    while (gpuMemoryInfo(gDml, usage, budget) && (double)usage > frac * (double)budget) {
+        ModelSlot* oldest = nullptr;
+        size_t oldestFx = 0;
+        for (size_t i = 0; i < gStates.size(); ++i)
+            for (ModelSlot& s : gStates[i].slots)
+                if (s.model && s.onGpu && &s != keep && (!oldest || s.lastUse < oldest->lastUse)) oldest = &s, oldestFx = i;
+        if (!oldest) return;
+        char buf[200];
+        snprintf(buf, sizeof(buf), "%s: closing its GPU session to free video memory (this process uses %.0f of %.0f MB budgeted)",
+                 gEffects[oldestFx].id.c_str(), usage / 1048576.0, budget / 1048576.0);
+        log(buf);
+        delete oldest->model;
+        oldest->model = nullptr, oldest->mw = oldest->mh = 0, oldest->onGpu = false;
+    }
 }
 
 }  // namespace
@@ -234,6 +260,8 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
             return false;
         }
         fi.tInf = msSince(t1);
+        slot.lastUse = ++gUseTick;
+        if (slot.onGpu) trimGpuSessions(&slot);
         fi.frame = ++gStates[index].frames;
         // Stored before the lock is released, so a thread waiting for the same frame finds it.
         auto t2 = Clock::now();

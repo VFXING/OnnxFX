@@ -47,7 +47,7 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-FinishedLabel=OnnxFX is installed.%n%nRestart your apps. In DaVinci Resolve, Fusion and Natron the effects are under OpenFX, in the OnnxFX group. In After Effects they are under Effect > OnnxFX, and in Premiere Pro under Video Effects > Plugins > OnnxFX.%n%nTo add your own models (OpenFX hosts only), put a folder with a manifest.json in %APPDATA%\OnnxFX\effects. See the project page for the format.
+FinishedLabel=OnnxFX is installed.%n%nRestart your apps. In DaVinci Resolve, Fusion and Natron the effects are under OpenFX, in the OnnxFX group. In After Effects they are under Effect > OnnxFX, and in Premiere Pro under Video Effects > Plugins > OnnxFX.%n%nTo add your own models, put a folder with a manifest.json in %APPDATA%\OnnxFX\effects. In After Effects and Premiere Pro they appear as OnnxFX Custom 1 to 4 (the manifest picks one with "adobe_slot"). See the project page for the format.
 
 [Types]
 Name: "full"; Description: "All hosts"

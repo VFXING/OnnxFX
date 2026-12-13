@@ -67,6 +67,8 @@ int wmain(int argc, wchar_t** argv) {
         {"nhwc layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"nhwc"},"output":{"layout":"nhwc"}})", nullptr},
         {"unknown layout", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"layout":"chw"},"output":{}})", "must be nchw or nhwc"},
         {"class without classes", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"class":"a"}})", "needs \"output.classes\""},
+        {"adobe slot", R"({"id":"a","label":"x","adobe_slot":2,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", nullptr},
+        {"adobe slot out of range", R"({"id":"a","label":"x","adobe_slot":5,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", "\"adobe_slot\""},
         {"variants", R"({"id":"a","label":"x","variants":{"label":"Look","default":"B","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":{"gpu":"m2.onnx","cpu":"m.onnx"}}]},"input":{"resize":{"native":true}},"output":{}})", nullptr},
         {"variants plus model", R"({"id":"a","label":"x","model":"m.onnx","variants":{"label":"Look","default":"B","models":[{"name":"A","model":"m.onnx"},{"name":"B","model":{"gpu":"m2.onnx","cpu":"m.onnx"}}]},"input":{"resize":{"native":true}},"output":{}})", "not both"},
         {"one variant", R"({"id":"a","label":"x","variants":{"models":[{"name":"A","model":"m.onnx"}]},"input":{"resize":{"native":true}},"output":{}})", "2 to 100"},

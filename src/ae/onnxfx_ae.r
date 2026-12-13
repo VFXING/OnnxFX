@@ -181,3 +181,91 @@ resource 'PiPL' (16007) {
 		AE_Reserved_Info { 0 }
 	}
 };
+
+resource 'PiPL' (16008) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Custom 1" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryCustom1" },
+#else
+		CodeMacIntel64 { "EntryCustom1" },
+		CodeMacARM64 { "EntryCustom1" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Custom 1" },
+		AE_Reserved_Info { 0 }
+	}
+};
+
+resource 'PiPL' (16009) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Custom 2" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryCustom2" },
+#else
+		CodeMacIntel64 { "EntryCustom2" },
+		CodeMacARM64 { "EntryCustom2" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Custom 2" },
+		AE_Reserved_Info { 0 }
+	}
+};
+
+resource 'PiPL' (16010) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Custom 3" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryCustom3" },
+#else
+		CodeMacIntel64 { "EntryCustom3" },
+		CodeMacARM64 { "EntryCustom3" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Custom 3" },
+		AE_Reserved_Info { 0 }
+	}
+};
+
+resource 'PiPL' (16011) {
+	{
+		Kind { AEEffect },
+		Name { "OnnxFX Custom 4" },
+		Category { "OnnxFX" },
+#ifdef AE_OS_WIN
+		CodeWin64X86 { "EntryCustom4" },
+#else
+		CodeMacIntel64 { "EntryCustom4" },
+		CodeMacARM64 { "EntryCustom4" },
+#endif
+		AE_PiPL_Version { 2, 0 },
+		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
+		AE_Effect_Version { 34305 },	/* PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1), kVersion in ae_plugin.cpp */
+		AE_Effect_Info_Flags { 0 },
+		AE_Effect_Global_OutFlags { 0x02000002 },	/* DEEP_COLOR_AWARE | WIDE_TIME_INPUT */
+		AE_Effect_Global_OutFlags_2 { 0x08000000 },	/* SUPPORTS_THREADED_RENDERING */
+		AE_Effect_Match_Name { "OnnxFX Custom 4" },
+		AE_Reserved_Info { 0 }
+	}
+};
