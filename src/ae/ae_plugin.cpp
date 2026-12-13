@@ -50,7 +50,7 @@ struct Slot {
     const char* entry;
     int custom = 0;
 };
-constexpr std::array<Slot, 12> kSlots = {{
+constexpr std::array<Slot, 13> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
@@ -63,6 +63,7 @@ constexpr std::array<Slot, 12> kSlots = {{
     {nullptr, "OnnxFX Custom 2", "OnnxFX Custom 2", "EntryCustom2", 2},
     {nullptr, "OnnxFX Custom 3", "OnnxFX Custom 3", "EntryCustom3", 3},
     {nullptr, "OnnxFX Custom 4", "OnnxFX Custom 4", "EntryCustom4", 4},
+    {"remove", "OnnxFX Remove", "OnnxFX Remove", "EntryRemove"},  // appended: slot numbers above stay
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
@@ -333,7 +334,7 @@ bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output
     tFinish = msSince(tc);
     tc = Clock::now();
     processing::writeResult(res, w, h, 0, w, 0, h, *fx, view, linear, [&](int x, int y) { return &rgba[((size_t)y * w + x) * 4]; },
-                            [&](int x, int y) { return &out[((size_t)y * w + x) * 4]; });
+                            [&](int x, int y) { return &out[((size_t)y * w + x) * 4]; }, /*straight: AE's pixels*/ true);
     fromFloat(out, *output);
     tOut = msSince(tc);
 
@@ -396,6 +397,7 @@ ONNXFX_ENTRY(EntryCustom1, 8)
 ONNXFX_ENTRY(EntryCustom2, 9)
 ONNXFX_ENTRY(EntryCustom3, 10)
 ONNXFX_ENTRY(EntryCustom4, 11)
+ONNXFX_ENTRY(EntryRemove, 12)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,

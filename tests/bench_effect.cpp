@@ -7,6 +7,7 @@
 // --class N picks the class for segmentation effects (default: the manifest's).
 // --linear 1 treats the input as linear light (sRGB-encodes it first), as the plug-in does in Natron and Nuke.
 // --out writes the result planes (channels x H x W float32) after normalisation and resizing.
+// --out-rgba writes what the host would show (RGBA interleaved, premultiplied).
 // Sequence mode: --frames N reads N frames from --image (one after another) and renders each with
 // --smooth R (0, 1, 2) exactly as the plug-in does, in order or with --order shuffle; --out then
 // holds all N results in frame order.
@@ -78,7 +79,7 @@ int wmain(int argc, wchar_t** argv) {
     modelInputSize(fx, w, h, mw, mh);
     OpenOptions opt;
     if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
-    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex;
+    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex, opt.maskInput = fx.maskInput;
     opt.directML = (ep == L"dml");
     opt.deviceId = _wtoi(get(L"--device", std::to_wstring(bestAdapterIndex()).c_str()).c_str());
     if (opt.directML && get(L"--legacy") != L"1") {
@@ -117,10 +118,13 @@ int wmain(int argc, wchar_t** argv) {
             temporal::thumbnail(frameRows(t), w, h, thumb);
             float meanDiff, maxDiff;
             if (auto hit = cache.get(key); hit && temporal::sameFrame(hit->thumb, thumb, meanDiff, maxDiff)) return hit;
-            std::vector<float> tensor, raw;
+            std::vector<float> tensor, raw, mask;
             std::vector<int64_t> shape;
-            processing::toTensor(frameRows(t), w, h, mw, mh, fx, tensor, linear);
-            if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); exit(1); }
+            processing::toTensor(frameRows(t), w, h, mw, mh, fx, tensor, linear, fx.maskInput.empty() ? nullptr : &mask);
+            if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err, mask.empty() ? nullptr : mask.data())) {
+                printf("FAIL: run: %s\n", err.c_str());
+                exit(1);
+            }
             ++runs;
             auto res = std::make_shared<temporal::FrameResult>();
             if (!processing::modelResult(raw, shape, fx, cls, res->ow, res->oh, res->chans, err)) { printf("FAIL: output: %s\n", err.c_str()); exit(1); }
@@ -157,15 +161,19 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
-    std::vector<float> tensor, raw, out, frame((size_t)w * h * 4);
+    std::vector<float> tensor, raw, out, mask, frame((size_t)w * h * 4);
     double write = 0;
     std::vector<int64_t> shape;
     double pre = 0, inf = 0, post = 0, first = 0;
     for (int i = 0; i <= iters; ++i) {  // iteration 0 = warm-up
         auto p0 = Clock::now();
-        processing::toTensor([&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h, mw, mh, fx, tensor, get(L"--linear") == L"1");
+        processing::toTensor([&](int y) { return &rgba[(size_t)y * w * 4]; }, w, h, mw, mh, fx, tensor, get(L"--linear") == L"1",
+                             fx.maskInput.empty() ? nullptr : &mask);
         auto p1 = Clock::now();
-        if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err)) { printf("FAIL: run: %s\n", err.c_str()); return 1; }
+        if (!model.runRaw(tensor.data(), fx.inputShape(mw, mh), raw, shape, err, mask.empty() ? nullptr : mask.data())) {
+            printf("FAIL: run: %s\n", err.c_str());
+            return 1;
+        }
         auto p2 = Clock::now();
         if (!processing::fromTensor(raw, shape, fx, w, h, out, err, a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass)) { printf("FAIL: output: %s\n", err.c_str()); return 1; }
         auto p3 = Clock::now();
@@ -185,6 +193,10 @@ int wmain(int argc, wchar_t** argv) {
     if (a.count(L"--out")) {
         std::ofstream o(get(L"--out"), std::ios::binary);
         o.write((const char*)out.data(), out.size() * sizeof(float));
+    }
+    if (a.count(L"--out-rgba")) {  // what the host would show: RGBA interleaved, premultiplied
+        std::ofstream o(get(L"--out-rgba"), std::ios::binary);
+        o.write((const char*)frame.data(), frame.size() * sizeof(float));
     }
     return 0;
 }

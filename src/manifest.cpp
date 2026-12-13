@@ -240,6 +240,7 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!parseLayout(*input, "input", m.inputNHWC, err)) return false;
     if (!getChannelOrder(*input, "input", m.inputBGR, err)) return false;
     if (!getInt(*input, "channels", m.inputChannels, 1, 3, err)) return false;
+    if (!getString(*input, "mask", m.maskInput, err, false)) return false;
     if (m.inputChannels == 2) { err = "\"input.channels\" must be 3 (colour) or 1 (grey)"; return false; }
     if (!getFloat(*input, "range", m.inputRange, err)) return false;
     if (m.inputRange != 1 && m.inputRange != 255) { err = "\"input.range\" must be 1 (pixels 0..1) or 255 (pixels 0..255)"; return false; }
@@ -290,6 +291,10 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (view == "grey") m.defaultView = EffectManifest::View::Grey;
     else if (view == "alpha") m.defaultView = EffectManifest::View::Alpha;
     else { err = "\"output.view\" must be grey or alpha"; return false; }
+    if (!m.maskInput.empty() && (m.outChannels != 3 || m.isClasses())) {
+        err = "an effect with \"input.mask\" fills the transparent pixels: its output needs \"channels\": 3";
+        return false;
+    }
     return true;
 }
 

@@ -40,6 +40,9 @@ struct EffectManifest {
     bool inputNHWC = false;  // "input.layout": "nhwc" (channels last, common in TensorFlow exports)
     float inputRange = 1;    // "input.range": pixels are 0..1 (1) or 0..255 (255) before mean/std
     bool inputBGR = false;   // "input.channel_order": "bgr" (OpenCV / Caffe models)
+    // "input.mask": name of a second model input (inpainting). It gets 1 where the layer is not fully
+    // opaque, 0 elsewhere; the effect keeps the opaque pixels and fills the rest from the model's RGB.
+    std::string maskInput;
     int inputChannels = 3;   // "input.channels": 3 (colour) or 1 (grey: Rec. 601 luma, as OpenCV's BGR2GRAY)
 
     int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes

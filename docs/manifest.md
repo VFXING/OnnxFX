@@ -69,6 +69,7 @@ model's own Hugging Face config, copied into the folder:
 | `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`. Default `[0,0,0]` and `[1,1,1]`. One number (`[0.5]`) is used for every channel. |
 | `input.range` | no | `1` (pixels 0..1, default) or `255` (pixels 0..255, before mean/std: for models that expect `mean: [123.675, 116.28, 103.53]`, or uint8 input). |
 | `input.channel_order` | no | `rgb` (default) or `bgr` (OpenCV and Caffe models). |
+| `input.mask` | no | Name of a second model input, for inpainting models (two inputs: image and mask). It gets 1 where the layer is not fully opaque and 0 elsewhere, at the model's size and layout. The effect then keeps the layer's opaque pixels and fills the rest from the model's RGB output (`output.channels` must be 3); its alpha is 1. In After Effects, a Subtract mask on the layer makes the hole. |
 | `input.channels` | no | `3` (colour, default) or `1` for grey models: the model gets luma, `0.299 R + 0.587 G + 0.114 B` (what OpenCV's `cvtColor` gives). |
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
 | `input.layout`, `output.layout` | no | `nchw` (default) or `nhwc` for channels-last tensors. |
@@ -123,6 +124,7 @@ runs them in order, and `scripts/get_models.ps1` uses it for the bundled effects
 | Works on the GPU but fails on the CPU in a `DequantizeLinear` node | `dequantize` (`tools/dequantize_weights.py`) | Stores int8 weights back as float (per tensor, per channel or blocked). Same results; the file grows, so follow with `fp16`. |
 | A quantized (QDQ, int8/uint8) model fails to open: `two nodes with same node name` | `float` | `dequantize`, then removes the quantization of activations (QuantizeLinear → Reshape/Concat/Resize… → DequantizeLinear). A float32 model that opens everywhere; in tests it picked the same class as the quantized model on 99.8 % of pixels. The ONNX Runtime 1.24 that OnnxFX ships (the last DirectML build) refuses many QDQ files that newer versions open. |
 | Two nodes share a name | `names` | Renames the repeats. |
+| Fails on DirectML in a `MatMul` with "The parameter is incorrect" (a 2-D matrix times a 5-D tensor, as in LaMa) | `lower-rank` (`tools/lower_rank.py`) | Flattens the big side to 3-D, multiplies, reshapes back: identical results. |
 
 Example, as used for the Edges effect: `dequantize,fp16-io,dynamic`.
 

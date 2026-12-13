@@ -57,6 +57,10 @@ def slice_consts(axis=1):
 yy, xx = np.mgrid[0:HH, 0:W].astype(np.float32)
 img = np.stack([xx / (W - 1), yy / (HH - 1), 0.5 + 0.4 * np.sin(xx / 9.0) * np.cos(yy / 7.0), np.ones_like(xx)], -1)
 R, G, B = img[..., 0], img[..., 1], img[..., 2]
+img[20:44, 30:70, 3] = 0.0  # a transparent hole, for the mask cases (the colour cases ignore alpha)
+img[20:44, 70, 3] = 0.5     # and a half-transparent edge
+A = img[..., 3]
+HOLE = (A < 0.999).astype(np.float32)
 
 cases = []  # (name, onnx model, manifest dict, expected planes [c, h, w] or an error substring, tolerance)
 
@@ -127,6 +131,22 @@ cases.append(("upscale_2x", model("upscale_2x", [H.make_node("Resize", ["input",
                                   [c("sc", np.array([1, 1, 2, 2], np.float32))]),
               {"input": {"resize": {"native": True}}, "output": {"channels": 3}}, np.stack([R, G, B]), 1e-5))
 
+# 13. a mask input (inpainting): the model gets 1 where the layer is not opaque; here it returns that mask
+cases.append(("mask_in", model("mask_in", [H.make_node("Concat", ["mask", "mask", "mask"], ["output"], axis=1)],
+                               [vi("image", T.FLOAT, [1, 3, "height", "width"]), vi("mask", T.FLOAT, [1, 1, "height", "width"])],
+                               [vi("output", T.FLOAT, [1, 3, "height", "width"])]),
+              {"input": {"resize": {"native": True}, "mask": "mask"}, "output": {"channels": 3}}, np.stack([HOLE] * 3), 1e-6))
+# 14. what the host shows: the layer's opaque pixels kept, the hole filled from the model (here a flat 0.25 grey):
+# premultiplied source + fill * (1 - alpha), alpha 1
+fill = model("fill", [H.make_node("Mul", ["image", "zero"], ["z"]), H.make_node("Add", ["z", "q"], ["output0"]),
+                      H.make_node("Mul", ["mask", "zero"], ["zm"]), H.make_node("Add", ["output0", "zm"], ["output"])],
+             [vi("mask", T.FLOAT, [1, 1, "height", "width"]), vi("image", T.FLOAT, [1, 3, "height", "width"])],
+             [vi("output", T.FLOAT, [1, 3, "height", "width"])], [c("zero", 0.0), c("q", 0.25)])
+cases.append(("mask_fill_rgba", fill, {"input": {"resize": {"native": True}, "mask": "mask"}, "output": {"channels": 3}},
+              ("rgba", np.dstack([img[..., :3] + 0.25 * (1 - A)[..., None], np.ones_like(A)])), 1e-6))
+cases.append(("mask_missing", fill, {"input": {"resize": {"native": True}, "mask": "nope"}, "output": {"channels": 3}},
+              "needs exactly two inputs", 0))
+
 # 9. two inputs: refused with a clear message
 cases.append(("two_inputs", model("two_inputs", [H.make_node("Add", ["a", "b"], ["output"])],
                                   [vi("a", T.FLOAT, [1, 3, "height", "width"]), vi("b", T.FLOAT, [1, 3, "height", "width"])],
@@ -150,20 +170,22 @@ def main():
         for ep in ("cpu", "dml"):
             out = work / f"{name}_{ep}.f32"
             out.unlink(missing_ok=True)
+            rgba = isinstance(expect, tuple)  # ("rgba", H x W x 4): compare what the host would show
+            want = expect[1] if rgba else expect
             p = subprocess.run([str(bench), "--dir", str(dlls), "--effect", str(d), "--image", str(frame), "--w", str(W), "--h", str(HH),
-                                "--iters", "1", "--ep", ep, "--out", str(out)], capture_output=True, text=True)
+                                "--iters", "1", "--ep", ep, "--out-rgba" if rgba else "--out", str(out)], capture_output=True, text=True)
             text = p.stdout + p.stderr
-            if isinstance(expect, str):
-                ok = expect in text and p.returncode != 0
-                detail = "refused as expected" if ok else "expected an error containing: " + expect + "\n" + text[-400:]
+            if isinstance(want, str):
+                ok = want in text and p.returncode != 0
+                detail = "refused as expected" if ok else "expected an error containing: " + want + "\n" + text[-400:]
             elif p.returncode != 0 or not out.exists():
                 ok, detail = False, text[-400:]
             else:
                 got = np.fromfile(out, np.float32)
-                if got.size != expect.size:
-                    ok, detail = False, f"{got.size} values, expected {expect.size}"
+                if got.size != want.size:
+                    ok, detail = False, f"{got.size} values, expected {want.size}"
                 else:
-                    err = float(np.abs(got.reshape(expect.shape) - expect).max())
+                    err = float(np.abs(got.reshape(want.shape) - want).max())
                     ok, detail = err <= tol, f"max error {err:.2e} (tolerance {tol:.0e})"
             failures += not ok
             print(f"{'pass' if ok else 'FAIL'}  {name:16s} {ep:3s}  {detail}")

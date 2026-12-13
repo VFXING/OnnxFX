@@ -318,17 +318,33 @@ bool OnnxModel::open(const OrtRuntime& rt, const std::wstring& modelPath, const 
     };
     size_t nIn = 0, nOut = 0;
     if (!check(api_->SessionGetInputCount(session_, &nIn), err) || !check(api_->SessionGetOutputCount(session_, &nOut), err)) return false;
-    describe_.clear();
+    describe_.clear(), inName_.clear(), maskName_.clear();
     for (size_t i = 0; i < nIn; ++i) {
         std::string nm;
         int t;
         std::vector<int64_t> d;
         if (!io(true, i, nm, t, d)) return false;
         describe_ += (i ? ", " : "inputs: ") + nm + " " + typeName(t) + shapeText(d);
-        if (i == 0) inName_ = nm, inType_ = t, inDims_ = d;
+        if (!opt.maskInput.empty() && nm == opt.maskInput) maskName_ = nm, maskType_ = t, maskDims_ = d;
+        else if (inName_.empty() || i == 0) inName_ = nm, inType_ = t, inDims_ = d;
     }
-    if (nIn != 1) {
-        err = "the model has " + std::to_string(nIn) + " inputs (" + describe_ + "); OnnxFX feeds exactly one image";
+    if (!opt.maskInput.empty()) {
+        if (nIn != 2 || maskName_.empty()) {
+            err = "the manifest names a mask input \"" + opt.maskInput + "\": the model needs exactly two inputs, the image and that one (" +
+                  describe_ + ")";
+            return false;
+        }
+        if (maskType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && maskType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+            err = std::string("the mask input must be float32 or float16, it is ") + typeName(maskType_);
+            return false;
+        }
+        if (maskDims_.size() != inDims_.size()) {
+            err = "the mask input " + shapeText(maskDims_) + " must have as many dimensions as the image " + shapeText(inDims_);
+            return false;
+        }
+    } else if (nIn != 1) {
+        err = "the model has " + std::to_string(nIn) + " inputs (" + describe_ + "); OnnxFX feeds exactly one image " +
+              "(an inpainting model's mask input can be named with \"input.mask\")";
         return false;
     }
     if (inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && inType_ != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 &&
@@ -368,7 +384,7 @@ bool OnnxModel::fixedInputSize(bool nhwc, int& w, int& h) const {
 }
 
 bool OnnxModel::runRaw(const float* data, const std::vector<int64_t>& shape, std::vector<float>& out,
-                       std::vector<int64_t>& outShape, std::string& err) {
+                       std::vector<int64_t>& outShape, std::string& err, const float* mask) {
     size_t count = 1;
     for (int64_t d : shape) count *= (size_t)d;
     std::vector<int64_t> feedShape = shape;
@@ -414,11 +430,48 @@ bool OnnxModel::runRaw(const float* data, const std::vector<int64_t>& shape, std
     api_->ReleaseMemoryInfo(mem);
     if (!ok) return false;
 
-    const char* inNames[] = {inName_.c_str()};
+    // The mask: one channel, the image's layout and size (NCHW [1,1,h,w] or NHWC [1,h,w,1]).
+    OrtValue* maskVal = nullptr;
+    std::vector<uint16_t> maskHalf;
+    if (!maskName_.empty()) {
+        if (!mask) {
+            api_->ReleaseValue(inVal);
+            err = "the model needs a mask";
+            return false;
+        }
+        std::vector<int64_t> ms = feedShape;
+        const size_t r = ms.size();
+        const bool nhwc = r >= 3 && ms[r - 1] <= 4 && ms[r - 3] > 4;
+        (nhwc ? ms[r - 1] : ms[r - 3]) = 1;
+        size_t mc = 1;
+        for (int64_t d : ms) mc *= (size_t)d;
+        const void* mfeed = mask;
+        size_t mbytes = mc * sizeof(float);
+        if (maskType_ == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+            maskHalf.resize(mc);
+            for (size_t i = 0; i < mc; ++i) maskHalf[i] = floatToHalf(mask[i]);
+            mfeed = maskHalf.data(), mbytes = mc * 2;
+        }
+        if (!check(api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem), err)) {
+            api_->ReleaseValue(inVal);
+            return false;
+        }
+        ok = check(api_->CreateTensorWithDataAsOrtValue(mem, (void*)mfeed, mbytes, ms.data(), ms.size(), (ONNXTensorElementDataType)maskType_,
+                                                        &maskVal),
+                   err);
+        api_->ReleaseMemoryInfo(mem);
+        if (!ok) {
+            api_->ReleaseValue(inVal);
+            return false;
+        }
+    }
+    const char* inNames[] = {inName_.c_str(), maskName_.c_str()};
+    const OrtValue* inVals[] = {inVal, maskVal};
     const char* outNames[] = {outName_.c_str()};
     OrtValue* outVal = nullptr;
-    ok = check(api_->Run(session_, nullptr, inNames, &inVal, 1, outNames, 1, &outVal), err);
+    ok = check(api_->Run(session_, nullptr, inNames, inVals, maskVal ? 2 : 1, outNames, 1, &outVal), err);
     api_->ReleaseValue(inVal);
+    if (maskVal) api_->ReleaseValue(maskVal);
     if (!ok) return false;
 
     OrtTensorTypeAndShapeInfo* info = nullptr;

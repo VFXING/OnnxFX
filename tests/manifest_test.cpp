@@ -69,6 +69,8 @@ int wmain(int argc, wchar_t** argv) {
         {"class without classes", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true}},"output":{"class":"a"}})", "needs \"output.classes\""},
         {"adobe slot", R"({"id":"a","label":"x","adobe_slot":2,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", nullptr},
         {"adobe slot out of range", R"({"id":"a","label":"x","adobe_slot":5,"model":"m.onnx","input":{"resize":{"native":true}},"output":{}})", "\"adobe_slot\""},
+        {"mask input", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mask":"mask"},"output":{"channels":3}})", nullptr},
+        {"mask with grey output", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mask":"mask"},"output":{"channels":1}})", "needs \"channels\": 3"},
         {"grey input", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"channels":1,"mean":[0.5],"std":[0.5]},"output":{}})", nullptr},
         {"two input channels", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"channels":2},"output":{}})", "3 (colour) or 1 (grey)"},
         {"mean of 2", R"({"id":"a","label":"x","model":"m.onnx","input":{"resize":{"native":true},"mean":[1,2]},"output":{}})", "array of 3 numbers"},
