@@ -112,7 +112,7 @@ Check a new effect before opening a host:
 
 ## Fixing a model that does not fit
 
-Three tools in `tools/` repair common problems; `tools/prepare_model.py in.onnx out.onnx step,step,...`
+Tools in `tools/` repair common problems; `tools/inspect_model.py` says which one a model needs. `tools/prepare_model.py in.onnx out.onnx step,step,...`
 runs them in order, and `scripts/get_models.ps1` uses it for the bundled effects.
 
 | Problem | Step | What it does |
@@ -121,6 +121,8 @@ runs them in order, and `scripts/get_models.ps1` uses it for the bundled effects
 | Slow on the GPU, file too big | `fp16` (`tools/convert_fp16.py`) | Float16 weights and maths, float32 input and output. Usually 1.5–2× faster on DirectML. Compare with the float32 model in `bench_effect.exe` (`--out`). |
 | `fp16` gives an invalid graph (a graph output also used inside the model) | `fp16-io` | Float16 inputs and outputs too; OnnxFX converts them. |
 | Works on the GPU but fails on the CPU in a `DequantizeLinear` node | `dequantize` (`tools/dequantize_weights.py`) | Stores int8 weights back as float (per tensor, per channel or blocked). Same results; the file grows, so follow with `fp16`. |
+| A quantized (QDQ, int8/uint8) model fails to open: `two nodes with same node name` | `float` | `dequantize`, then removes the quantization of activations (QuantizeLinear → Reshape/Concat/Resize… → DequantizeLinear). A float32 model that opens everywhere; in tests it picked the same class as the quantized model on 99.8 % of pixels. The ONNX Runtime 1.24 that OnnxFX ships (the last DirectML build) refuses many QDQ files that newer versions open. |
+| Two nodes share a name | `names` | Renames the repeats. |
 
 Example, as used for the Edges effect: `dequantize,fp16-io,dynamic`.
 
