@@ -46,11 +46,14 @@ struct Slot {
     const char* matchName;
     const char* entry;
 };
-constexpr std::array<Slot, 4> kSlots = {{
+constexpr std::array<Slot, 7> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
     {"line-art", "OnnxFX Line Art", "OnnxFX Line Art", "EntryLineArt"},
+    {"object-matte", "OnnxFX Object Matte", "OnnxFX Object Matte", "EntryObject"},
+    {"style", "OnnxFX Style", "OnnxFX Style", "EntryStyle"},
+    {"edges", "OnnxFX Edges", "OnnxFX Edges", "EntryEdges"},
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
@@ -92,7 +95,7 @@ struct Layout {
 Layout layout(int slot) {
     const EffectManifest* fx = manifest(slot);
     Layout l;
-    if (fx && fx->isClasses()) l.cls = l.count++;
+    if (fx && fx->hasChoice()) l.cls = l.count++;
     if (!fx || fx->singleResult()) l.view = l.count++;
     l.colour = l.count++;
     l.smooth = l.count++;
@@ -119,17 +122,19 @@ PF_Err paramsSetup(PF_InData* in_data, PF_OutData* out_data, int slot) {
     const EffectManifest* fx = manifest(slot);
     const Layout l = layout(slot);
     PF_ParamDef def;
-    static std::array<std::string, kSlots.size()> classNames;  // must outlive the call
+    static std::array<std::string, kSlots.size()> classNames, choiceLabels;  // must outlive the call
     if (l.cls >= 0) {
         std::string& names = classNames[slot];
         names.clear();
-        for (size_t i = 0; i < fx->classes.size(); ++i) {
-            std::string n = fx->classes[i];
+        const std::vector<std::string> list = fx->choiceNames();
+        for (size_t i = 0; i < list.size(); ++i) {
+            std::string n = list[i];
             if (!n.empty()) n[0] = (char)toupper((unsigned char)n[0]);
             names += (i ? "|" : "") + n;
         }
+        choiceLabels[slot] = fx->choiceLabel();
         AEFX_CLR_STRUCT(def);
-        PF_ADD_POPUP("Class", (A_short)fx->classes.size(), (A_short)(fx->defaultClass + 1), names.c_str(), kIdClass);
+        PF_ADD_POPUP(choiceLabels[slot].c_str(), (A_short)list.size(), (A_short)(fx->defaultClass + 1), names.c_str(), kIdClass);
     }
     if (l.view >= 0) {
         AEFX_CLR_STRUCT(def);
@@ -238,7 +243,7 @@ bool renderEffect(PF_InData* in_data, PF_ParamDef* params[], PF_LayerDef* output
     if (!fx || !src.data || w < 8 || h < 8 || output->width != w || output->height != h) return false;
     const size_t index = (size_t)gIndex[slot];
     const Layout l = layout(slot);
-    const int cls = std::clamp(popup(params, l.cls, fx->defaultClass), 0, std::max(0, (int)fx->classes.size() - 1));
+    const int cls = std::clamp(popup(params, l.cls, fx->defaultClass), 0, std::max(0, fx->choiceCount() - 1));
     const int view = popup(params, l.view, fx->defaultView == EffectManifest::View::Alpha ? 1 : 0);
     const bool linear = popup(params, l.colour, 0) == 1;
     const int smooth = std::clamp(popup(params, l.smooth, 0), 0, 2);
@@ -350,6 +355,9 @@ ONNXFX_ENTRY(EntryDepth, 0)
 ONNXFX_ENTRY(EntryMatte, 1)
 ONNXFX_ENTRY(EntrySelfie, 2)
 ONNXFX_ENTRY(EntryLineArt, 3)
+ONNXFX_ENTRY(EntryObject, 4)
+ONNXFX_ENTRY(EntryStyle, 5)
+ONNXFX_ENTRY(EntryEdges, 6)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,

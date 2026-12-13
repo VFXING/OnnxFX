@@ -90,7 +90,8 @@ int wmain(int argc, wchar_t** argv) {
     }
     OnnxModel model;
     auto t0 = Clock::now();
-    if (!model.open(rt, opt.directML ? fx.modelGpu : fx.modelCpu, opt, err)) { printf("FAIL: open: %s\n", err.c_str()); return 1; }
+    const int choice = a.count(L"--class") ? _wtoi(get(L"--class").c_str()) : fx.defaultClass;  // class or variant
+    if (!model.open(rt, fx.modelPath(opt.directML, fx.variantOf(choice)), opt, err)) { printf("FAIL: open: %s\n", err.c_str()); return 1; }
     printf("provider %s, session create %.0f ms\n", model.provider().c_str(), ms(t0, Clock::now()));
     printf("%s\n", model.describe().c_str());
     if (int fw, fh; model.fixedInputSize(fx.inputNHWC, fw, fh) && (fw != mw || fh != mh)) {

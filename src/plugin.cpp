@@ -56,9 +56,9 @@ namespace {
 
 constexpr size_t kMaxEffects = 64;  // one entry-point trampoline per effect
 const char* const kViewParam = "view";
-const char* const kColourParam = "colour";
+const char* const kColourParam = "colour";  // 0 = display-encoded input, 1 = linear-light input
 const char* const kSmoothParam = "smoothing";  // 0 = off, 1 = light (1 frame each side), 2 = strong (2 frames)
-const char* const kClassParam = "class";    // index into EffectManifest::classes  // 0 = display-encoded input, 1 = linear-light input
+const char* const kClassParam = "class";    // the class or variant popup (EffectManifest::choiceNames)
 
 OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gProp = nullptr;
@@ -276,7 +276,7 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
     const int frame = center.frame;
     if ((!center.cached && (frame <= 10 || frame % 100 == 0)) || traceOn()) {
         char buf[420];
-        const std::string what = fx.isClasses() ? " class \"" + fx.classes[std::clamp(cls, 0, (int)fx.classes.size() - 1)] + "\"" : "";
+        const std::string what = fx.hasChoice() ? " " + fx.choiceLabel() + " \"" + fx.choiceNames()[std::clamp(cls, 0, fx.choiceCount() - 1)] + "\"" : "";
         size_t hits = 0, misses = 0, bytes = 0;
         engine::cacheStats(hits, misses, bytes);
         snprintf(buf, sizeof(buf),
@@ -372,11 +372,14 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
     }
     const EffectManifest& fx = effects()[index];
     OfxParamSetHandle params = nullptr;
-    if (fx.isClasses() && gParam && gFx->getParamSet(effect, &params) == kOfxStatOK &&
+    if (fx.hasChoice() && gParam && gFx->getParamSet(effect, &params) == kOfxStatOK &&
         gParam->paramDefine(params, kOfxParamTypeChoice, kClassParam, &props) == kOfxStatOK) {
-        gProp->propSetString(props, kOfxPropLabel, 0, "Class");
-        gProp->propSetString(props, kOfxParamPropHint, 0, "Which of the model's classes to show, as its probability (0 to 1).");
-        for (size_t i = 0; i < fx.classes.size(); ++i) gProp->propSetString(props, kOfxParamPropChoiceOption, (int)i, fx.classes[i].c_str());
+        const std::string label = fx.choiceLabel();  // the host copies property strings
+        gProp->propSetString(props, kOfxPropLabel, 0, label.c_str());
+        gProp->propSetString(props, kOfxParamPropHint, 0,
+                             fx.isClasses() ? "Which of the model's classes to show, as its probability (0 to 1)." : "Which model to use.");
+        const std::vector<std::string> names = fx.choiceNames();
+        for (size_t i = 0; i < names.size(); ++i) gProp->propSetString(props, kOfxParamPropChoiceOption, (int)i, names[i].c_str());
         gProp->propSetInt(props, kOfxParamPropDefault, 0, fx.defaultClass);
         gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
