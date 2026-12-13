@@ -118,7 +118,7 @@ OnnxModel* ensureModel(size_t index, int variant, int mw, int mh) {
 
     OpenOptions opt;
     if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
-    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex;
+    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex, opt.maskInput = fx.maskInput;
     const std::string size = std::to_string(mw) + "x" + std::to_string(mh);
     std::string err;
     if (env("ONNXFX_EP", "dml") == "dml" && !st.gpuFailed && ensureDml()) {
@@ -210,6 +210,15 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     for (uint64_t v : {(uint64_t)std::llround(time * 1000), (uint64_t)cls, (uint64_t)fi.mw, (uint64_t)fi.mh, (uint64_t)w, (uint64_t)h,
                        (uint64_t)linear})
         key = temporal::mixKey(key, v);
+    if (!fx.maskInput.empty()) {  // the mask comes from the alpha: a changed mask makes a different result
+        uint64_t a = 0;
+        for (int y = 0; y < h; y += 2) {
+            const float* r = rowTop(y);
+            for (int x = 0; x < w; x += 2)
+                if (r[(size_t)x * 4 + 3] < 0.999f) a = temporal::mixKey(a, ((uint64_t)y << 32) | (uint32_t)x);
+        }
+        key = temporal::mixKey(key, a);
+    }
     std::vector<float> thumb;
     temporal::thumbnail(rowTop, w, h, thumb);
     float meanDiff = 0, maxDiff = 0;
@@ -232,8 +241,9 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     fi.tPre = msSince(t0);
     if (hit) return true;
 
-    std::vector<float> tensor, raw;
-    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
+    std::vector<float> tensor, raw, mask;
+    std::vector<float>* maskOut = fx.maskInput.empty() ? nullptr : &mask;
+    processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear, maskOut);
     std::vector<int64_t> shape;
     std::string err;
     {
@@ -251,11 +261,11 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
                     std::to_string(fi.mw) + "x" + std::to_string(fi.mh));
             st.fixedW = fw, st.fixedH = fh, st.mw = fw, st.mh = fh;  // st.mw/mh: the open session fits this size
             fi.mw = fw, fi.mh = fh;
-            processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
+            processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear, maskOut);
         }
         fi.provider = m->provider();
         auto t1 = Clock::now();
-        if (!m->runRaw(tensor.data(), fx.inputShape(fi.mw, fi.mh), raw, shape, err)) {
+        if (!m->runRaw(tensor.data(), fx.inputShape(fi.mw, fi.mh), raw, shape, err, maskOut ? mask.data() : nullptr)) {
             log(fx.id + ": RUN FAILED: " + err);
             return false;
         }

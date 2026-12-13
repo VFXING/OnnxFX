@@ -133,6 +133,7 @@ struct Image {
     OfxRectI bounds{};
     int rowBytes = 0;
     bool floatRGBA = false;
+    bool straight = false;  // kOfxImageUnPreMultiplied; OpenFX images are premultiplied unless the host says so
 };
 
 bool fetchImage(OfxImageEffectHandle effect, const char* clipName, OfxTime time, Image& img) {
@@ -149,6 +150,9 @@ bool fetchImage(OfxImageEffectHandle effect, const char* clipName, OfxTime time,
     gProp->propGetString(img.handle, kOfxImageEffectPropPixelDepth, 0, &depth);
     gProp->propGetString(img.handle, kOfxImageEffectPropComponents, 0, &comps);
     img.floatRGBA = depth && comps && !strcmp(depth, kOfxBitDepthFloat) && !strcmp(comps, kOfxImageComponentRGBA);
+    char* premult = nullptr;
+    if (gProp->propGetString(img.handle, kOfxImageEffectPropPreMultiplication, 0, &premult) == kOfxStatOK && premult)
+        img.straight = !strcmp(premult, kOfxImageUnPreMultiplied);
     return img.data != nullptr;
 }
 
@@ -272,7 +276,7 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
     const int ox = src.bounds.x1, top = src.bounds.y2 - 1;
     processing::writeResult(out, w, h, win.x1 - ox, win.x2 - ox, top + 1 - win.y2, top + 1 - win.y1, fx, view, linear,
                             [&](int x, int y) { return (const float*)pixel(src, ox + x, top - y); },
-                            [&](int x, int y) { return pixel(dst, ox + x, top - y); });
+                            [&](int x, int y) { return pixel(dst, ox + x, top - y); }, src.straight);
     const int frame = center.frame;
     if ((!center.cached && (frame <= 10 || frame % 100 == 0)) || traceOn()) {
         char buf[420];

@@ -58,6 +58,8 @@ struct OpenOptions {
     // Which output to read: by name if set, else by index.
     std::string outputName;
     int outputIndex = 0;
+    // Name of a second input that gets a mask (inpainting models); empty: the model has one input.
+    std::string maskInput;
 };
 
 class OnnxModel {
@@ -71,7 +73,7 @@ public:
     // the chosen output out as float (with its shape). A rank-4 shape [1, ...] is fed as rank 3 to a
     // model whose input has no batch dimension.
     bool runRaw(const float* data, const std::vector<int64_t>& shape, std::vector<float>& out,
-                std::vector<int64_t>& outShape, std::string& err);
+                std::vector<int64_t>& outShape, std::string& err, const float* mask = nullptr);
     // NCHW [1, c, h, w] in, same-sized tensor out.
     bool run(const std::vector<float>& in, int c, int h, int w, std::vector<float>& out, std::string& err);
     bool isOpen() const { return session_ != nullptr; }
@@ -89,8 +91,9 @@ private:
     OrtEnv* env_ = nullptr;
     OrtSession* session_ = nullptr;
     std::string inName_, outName_, provider_ = "CPU", describe_;
-    std::vector<int64_t> inDims_;
-    int inType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+    std::vector<int64_t> inDims_, maskDims_;
+    int inType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, maskType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+    std::string maskName_;
 };
 
 }  // namespace onnxfx

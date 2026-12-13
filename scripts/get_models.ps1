@@ -33,6 +33,11 @@ $models = @(
 
     # Models below are downloaded into build\models and then prepared by tools\prepare_model.py
     # (Steps, in order) into the effect folder as Out.
+    # LaMa inpainting (Apache-2.0, https://github.com/advimman/lama), ONNX export by Carve (Apache-2.0) pinned to
+    # commit c3c0c9e: https://huggingface.co/Carve/LaMa-ONNX. lower-rank rewrites its 5-D MatMuls, which DirectML
+    # cannot run. 208 MB: not in the release; Remove appears once this file is there.
+    @{ Effect = 'remove'; File = 'lama_fp32.onnx'; Sha256 = '1FAEF5301D78DB7DDA502FE59966957EC4B79DD64E16F03ED96913C7A4EB68D6'
+       Url = 'https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx'; Steps = 'lower-rank'; Out = 'lama_dml.onnx' },
     # U2-Net salient objects (Apache-2.0, https://github.com/xuebinqin/U-2-Net), ONNX from rembg (MIT).
     @{ Effect = 'object'; File = 'u2net.onnx'; Sha256 = '8D10D2F3BB75AE3B6D527C77944FC5E7DCD94B29809D47A739A7A728A912B491'
        Url = 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx'; Steps = 'fp16'; Out = 'u2net_fp16.onnx' },

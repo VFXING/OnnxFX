@@ -25,7 +25,7 @@
     }
     var step = "start";
 
-    // [effect match name, popup property name or null, popup choice (1-based) or null]
+    // [effect match name, popup property name or null, popup choice (1-based) or null, "mask": cut a hole first]
     var cases = [
         ["OnnxFX Depth", null, null],
         ["OnnxFX Person Matte", null, null],
@@ -39,7 +39,8 @@
         ["OnnxFX Style", "Style", 4],
         ["OnnxFX Style", "Style", 5],
         ["OnnxFX Edges", null, null],
-        ["OnnxFX Sky Matte", null, null]
+        ["OnnxFX Sky Matte", null, null],
+        ["OnnxFX Remove", null, null, "mask"]
     ];
     // ONNXFX_AE_ONLY: a comma-separated list of effect names to keep (e.g. "OnnxFX Person Matte,OnnxFX Style").
     var only = $.getenv("ONNXFX_AE_ONLY");
@@ -73,6 +74,15 @@
             var layer = comp.layers.add(footage);
             layer.startTime = -5;  // frames from 5 s in
             if (!layer.Effects.canAddProperty(c[0])) { say("FAIL " + tag + ": effect not installed"); continue; }
+            if (c[3] === "mask") {  // a feathered Subtract mask around the runner in the test clip (x 740-1310)
+                var mk = layer.Masks.addProperty("Mask");
+                var shp = new Shape();
+                shp.vertices = [[740, 100], [1310, 100], [1310, 1080], [740, 1080]];
+                shp.closed = true;
+                mk.property("Mask Path").setValue(shp);
+                mk.maskMode = MaskMode.SUBTRACT;
+                mk.property("Mask Feather").setValue([12, 12]);
+            }
             var fx = layer.Effects.addProperty(c[0]);
             if (c[1]) {
                 var p = fx.property(c[1]);

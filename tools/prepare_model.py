@@ -11,6 +11,7 @@ Steps:
               pairs on activations. Runs where ONNX Runtime 1.24 (the DirectML build) refuses a QDQ
               model ("two nodes with same node name"); usually as fast on the GPU and closer to the
               original float model
+  lower-rank  MatMuls on tensors of more than 4 dimensions rewritten for DirectML (tools/lower_rank.py)
   names       make node names unique (converted TFLite models often repeat them, and ONNX Runtime
               then refuses the file: "two nodes with same node name")
 """
@@ -22,6 +23,7 @@ import onnx
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from convert_fp16 import to_fp16  # noqa: E402
 from dequantize_weights import dequantize, strip_activation_qdq  # noqa: E402
+from lower_rank import lower_matmul_rank  # noqa: E402
 from make_dynamic import make_dynamic  # noqa: E402
 
 
@@ -53,6 +55,9 @@ for step in steps:
         m, n = dequantize(m)
         m, k = strip_activation_qdq(m)
         print(f"  float: {n} weight tensors dequantized, {k} activation quantizations removed")
+    elif step == "lower-rank":
+        m, n = lower_matmul_rank(m)
+        print(f"  lower-rank: {n} MatMul nodes rewritten")
     elif step == "names":
         m, n = unique_names(m)
         print(f"  names: {n} renamed")
