@@ -19,6 +19,7 @@ Results, 13 December 2026, RTX 3060 Ti, 1920×1080 frame, ONNX Runtime 1.24 (Onn
 | DeepLabV3 257, int8 QDQ | Apache-2.0 | 21-class segmentation | 3 ms | fails | after `float`: 5 / 3 ms, labels match on 99.8 % |
 | BiSeNet face parsing | MIT | 19-class face parts | 43 ms | 10 ms | runs; class names need filling in |
 | Face parsing ResNet-18 | MIT | 19-class face parts | 50 ms | 12 ms | runs; output shape learnt by running the model once |
+| LaMa inpainting (Carve export), two inputs | Apache-2.0 | object removal | 1.3 s | fails | after `prepare_model.py lower-rank` and `"input": {"mask": "mask"}`: 250 ms on the GPU, output equal to the CPU's; now the Remove effect |
 
 23 of 26 runs worked as drafted; the 3 failures are the two QDQ files, which work after the `float`
 repair. What the drafts cannot know: class names (the manifest lists `class 0`…), which class to
