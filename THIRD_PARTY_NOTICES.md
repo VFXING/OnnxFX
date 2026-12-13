@@ -17,6 +17,7 @@ each under its own licence.
 | Fast neural style (Mosaic, Candy, Rain Princess, Udnie, Pointillism) from the [ONNX Model Zoo](https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style), trained with [pytorch/examples](https://github.com/pytorch/examples/tree/main/fast_neural_style) | — | BSD-3-Clause | downloaded and converted by `scripts/get_models.ps1` | `effects/style/*.onnx` |
 | Sky segmentation by [xiongzhu666](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) (a U²-Net), ONNX copy by [Jianyuan Wang](https://huggingface.co/JianyuanWang/skyseg), converted to float16 | — | MIT | downloaded and converted by `scripts/get_models.ps1` | `effects/sky/*.onnx` |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) realesr-general-x4v3, float ONNX export by [Qualcomm AI Hub](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3), converted | — | BSD-3-Clause | downloaded and converted by `scripts/get_models.ps1` | `effects/upscale/*.onnx` |
+| [SAM 2.1](https://github.com/facebookresearch/sam2) Hiera-Tiny (Meta) with its video memory modules, ONNX export by [square-zero-labs](https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx) | 2.1 | Apache-2.0 | downloaded by `scripts/get_models.ps1` | `effects/track/sam2_*` |
 | [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet), ONNX export by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | — | MIT | downloaded by `scripts/get_models.ps1` (not in the release) | `effects/object_hq/*.onnx` |
 | [LaMa](https://github.com/advimman/lama) (big-lama), ONNX export by [Carve](https://huggingface.co/Carve/LaMa-ONNX) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1`; in the release only as the separate Remove add-on zip; MatMuls rewritten by `tools/lower_rank.py` | `effects/remove/*.onnx` |
 
@@ -34,4 +35,5 @@ DexiNed: Soria et al., *Dense Extreme Inception Network for Edge Detection*, Pat
 Fast neural style: Johnson et al., *Perceptual Losses for Real-Time Style Transfer and Super-Resolution*,
 ECCV 2016. LaMa: Suvorov et al., *Resolution-robust Large Mask Inpainting with Fourier Convolutions*, WACV 2022. BiRefNet: Zheng et al., *Bilateral Reference for High-Resolution Dichotomous Image
 Segmentation*, CAAI AIR 2024. Real-ESRGAN: Wang et al., *Real-ESRGAN: Training Real-World Blind Super-Resolution
-with Pure Synthetic Data*, ICCV Workshops 2021.
+with Pure Synthetic Data*, ICCV Workshops 2021. SAM 2: Ravi et al., *SAM 2: Segment Anything in Images and
+Videos*, ICLR 2025.
