@@ -40,6 +40,26 @@ cases = [("com.onnxfx.object-matte", None, "object_matte"),
          # needs a source with a transparent hole (e.g. a PNG with alpha) and effects/remove's model
          ("com.onnxfx.remove", None, "remove")]
 
+# Track Matte: ONNXFX_NATRON_TRACK = "x0,y0,x1,y1,key,first,last,early": the box in Natron's pixel
+# coordinates (y up), the key frame and the frames to write; "early" is rendered first, alone, so
+# the tracker has to read the frames before it from the host. The source is an image sequence
+# (ONNXFX_NATRON_SRC = "C:/frames/f_###.png").
+TRACK = os.environ.get("ONNXFX_NATRON_TRACK", "")
+if TRACK and os.environ.get("ONNXFX_CASE") == "track":
+    x0, y0, x1, y1, key, first, last, early = [float(v) for v in TRACK.split(",")]
+    fx = app.createNode("com.onnxfx.track")
+    fx.connectInput(0, read)
+    fx.getParam("boxTopLeft").set(x0, y0)
+    fx.getParam("boxBottomRight").set(x1, y1)
+    fx.getParam("keyFrame").setValue(int(key))
+    w = app.createNode("fr.inria.openfx.WriteOIIO")
+    w.getParam("filename").setValue(OUT + "track_####.tif")
+    w.connectInput(0, fx)
+    app.render(w, int(early), int(early))
+    app.render(w, int(first), int(last))
+    print("CASE track: rendered %d..%d (frame %d first), key frame %d" % (first, last, early, key))
+    cases = []
+
 only = os.environ.get("ONNXFX_CASE")
 for plugin, choice, name in cases:
     if only and name != only:

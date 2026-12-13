@@ -42,3 +42,4 @@ __pycache__/
 
 # Local AI-assistant working notes (kept out of the public repo)
 CLAUDE.md
+effects/track/sam2_constants.json

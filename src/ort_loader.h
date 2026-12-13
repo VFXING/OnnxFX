@@ -60,6 +60,18 @@ struct OpenOptions {
     int outputIndex = 0;
     // Name of a second input that gets a mask (inpainting models); empty: the model has one input.
     std::string maskInput;
+    // Any number of named inputs and outputs, run with runNamed (multi-graph pipelines such as the
+    // SAM 2 tracker). The single-image checks are skipped.
+    bool multiIO = false;
+};
+
+// A named tensor for OnnxModel::runNamed. Inputs give data (converted to the model's float or
+// float16 type) or ints (converted to its int32 or int64 type); outputs come back as data.
+struct NamedTensor {
+    std::string name;
+    std::vector<int64_t> shape;
+    std::vector<float> data;
+    std::vector<int32_t> ints;
 };
 
 class OnnxModel {
@@ -76,6 +88,9 @@ public:
                 std::vector<int64_t>& outShape, std::string& err, const float* mask = nullptr);
     // NCHW [1, c, h, w] in, same-sized tensor out.
     bool run(const std::vector<float>& in, int c, int h, int w, std::vector<float>& out, std::string& err);
+    // multiIO models: the inputs by name, the named outputs read back as float.
+    bool runNamed(const std::vector<const NamedTensor*>& in, const std::vector<std::string>& outNames, std::vector<NamedTensor>& out,
+                  std::string& err);
     bool isOpen() const { return session_ != nullptr; }
     const std::string& provider() const { return provider_; }
     // The model's input dimensions as declared (-1 where symbolic), and its element type.
@@ -94,6 +109,8 @@ private:
     std::vector<int64_t> inDims_, maskDims_;
     int inType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, maskType_ = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
     std::string maskName_;
+    std::vector<std::pair<std::string, int>> inTypes_;  // every input's name and element type (multiIO)
+    bool readOutput(OrtValue* v, std::vector<float>& out, std::vector<int64_t>& shape, std::string& err);
 };
 
 }  // namespace onnxfx

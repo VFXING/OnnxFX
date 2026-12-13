@@ -41,6 +41,7 @@
 #include "ofxProperty.h"
 #include "ort_loader.h"
 #include "processing.h"
+#include "tracker.h"
 #include "temporal.h"
 
 #pragma comment(lib, "shell32.lib")
@@ -59,6 +60,11 @@ const char* const kViewParam = "view";
 const char* const kColourParam = "colour";  // 0 = display-encoded input, 1 = linear-light input
 const char* const kSmoothParam = "smoothing";  // 0 = off, 1 = light (1 frame each side), 2 = strong (2 frames)
 const char* const kClassParam = "class";    // the class or variant popup (EffectManifest::choiceNames)
+// Track Matte (tracker.h): the key frame, a button that sets it to the current frame, and the box.
+const char* const kKeyParam = "keyFrame";
+const char* const kSetKeyParam = "setKeyFrame";
+const char* const kBoxTLParam = "boxTopLeft";  // canonical coordinates (OpenFX: y up)
+const char* const kBoxBRParam = "boxBottomRight";
 
 OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gProp = nullptr;
@@ -184,6 +190,38 @@ int viewParam(OfxImageEffectHandle effect, OfxTime time, const EffectManifest& f
     return v;
 }
 
+int intParam(OfxImageEffectHandle effect, OfxTime time, const char* name, int def) {
+    int v = def;
+    OfxParamSetHandle ps = nullptr;
+    OfxParamHandle ph = nullptr;
+    if (gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK && gParam->paramGetHandle(ps, name, &ph, nullptr) == kOfxStatOK)
+        gParam->paramGetValueAtTime(ph, time, &v);
+    return v;
+}
+
+// The tracker's box, as 0..1 of the source clip's region of definition, top-down. The same at any
+// render scale, so a proxy render reuses the full-size track.
+tracker::Prompt trackPrompt(OfxImageEffectHandle effect, OfxTime time) {
+    tracker::Prompt p;
+    OfxParamSetHandle ps = nullptr;
+    OfxImageClipHandle clip = nullptr;
+    OfxRectD rod{0, 0, 1, 1};
+    if (!gParam || gFx->getParamSet(effect, &ps) != kOfxStatOK ||
+        gFx->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, nullptr) != kOfxStatOK ||
+        gFx->clipGetRegionOfDefinition(clip, time, &rod) != kOfxStatOK || rod.x2 <= rod.x1 || rod.y2 <= rod.y1)
+        return p;
+    auto corner = [&](const char* name, float& nx, float& ny) {
+        OfxParamHandle ph = nullptr;
+        double x = 0, y = 0;
+        if (gParam->paramGetHandle(ps, name, &ph, nullptr) != kOfxStatOK || gParam->paramGetValueAtTime(ph, time, &x, &y) != kOfxStatOK) return;
+        nx = (float)std::clamp((x - rod.x1) / (rod.x2 - rod.x1), 0.0, 1.0);
+        ny = (float)std::clamp(1.0 - (y - rod.y1) / (rod.y2 - rod.y1), 0.0, 1.0);
+    };
+    corner(kBoxTLParam, p.x0, p.y0);
+    corner(kBoxBRParam, p.x1, p.y1);
+    return p;
+}
+
 // Model result for one source frame (see engine::computeFrame). OFX rows are bottom-up.
 bool computeFrame(size_t index, OfxImageEffectHandle effect, OfxTime time, const Image& src, bool linear, int cls, FrameInfo& fi) {
     const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
@@ -294,6 +332,36 @@ bool renderEffect(size_t index, OfxImageEffectHandle effect, OfxTime time, const
     return true;
 }
 
+// Track Matte: the tracker's matte for this frame (tracking from the key frame first if needed).
+bool renderTrack(size_t index, OfxImageEffectHandle effect, OfxTime time, const Image& src, const Image& dst, const OfxRectI& win, int view,
+                 bool linear) {
+    const EffectManifest& fx = effects()[index];
+    const int w = src.bounds.x2 - src.bounds.x1, h = src.bounds.y2 - src.bounds.y1;
+    if (w < 8 || h < 8) return false;
+    auto rowsOf = [](const Image& img) {
+        return engine::RowFn([&img](int yTop) { return (const float*)pixel(img, img.bounds.x1, img.bounds.y2 - 1 - yTop); });
+    };
+    auto fetch = [&](int frame, const tracker::UseFn& use) {
+        Image img;
+        const bool ok = fetchImage(effect, kOfxImageEffectSimpleSourceClipName, frame, img) && img.floatRGBA &&
+                        img.bounds.x2 - img.bounds.x1 >= 8 && img.bounds.y2 - img.bounds.y1 >= 8;
+        if (ok) use(rowsOf(img), img.bounds.x2 - img.bounds.x1, img.bounds.y2 - img.bounds.y1);
+        if (img.handle) gFx->clipReleaseImage(img.handle);
+        return ok;
+    };
+    std::vector<float> m, out;
+    tracker::Info info;
+    if (!tracker::matte(index, (uint64_t)(uintptr_t)effect, intParam(effect, time, kKeyParam, 0), trackPrompt(effect, time), linear,
+                        (int)std::lround(time), rowsOf(src), w, h, fetch, [&] { return gFx->abort(effect) != 0; }, m, info))
+        return false;
+    processing::resizeResult(m, tracker::kMaskRes, tracker::kMaskRes, 1, w, h, out);
+    const int ox = src.bounds.x1, top = src.bounds.y2 - 1;
+    processing::writeResult(out, w, h, win.x1 - ox, win.x2 - ox, top + 1 - win.y2, top + 1 - win.y1, fx, view, linear,
+                            [&](int x, int y) { return (const float*)pixel(src, ox + x, top - y); },
+                            [&](int x, int y) { return pixel(dst, ox + x, top - y); }, src.straight);
+    return true;
+}
+
 // ---------------------------------------------------------------- OpenFX actions
 
 OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
@@ -316,7 +384,10 @@ OfxStatus render(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle
     } else {
         win.x1 = std::max(win.x1, src.bounds.x1), win.x2 = std::min(win.x2, src.bounds.x2);
         win.y1 = std::max(win.y1, src.bounds.y1), win.y2 = std::min(win.y2, src.bounds.y2);
-        if (win.x2 > win.x1 && win.y2 > win.y1 &&
+        const bool linear = choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1;
+        if (win.x2 > win.x1 && win.y2 > win.y1 && effects()[index].isTracker()) {
+            if (!renderTrack(index, effect, time, src, dst, win, viewParam(effect, time, effects()[index]), linear)) copyWindow(src, dst, win);
+        } else if (win.x2 > win.x1 && win.y2 > win.y1 &&
             !renderEffect(index, effect, time, src, dst, win, viewParam(effect, time, effects()[index]),
                           choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1,
                           choiceParam(effect, time, kClassParam, effects()[index].defaultClass),
@@ -407,7 +478,38 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
         gProp->propSetInt(props, kOfxParamPropDefault, 0, hostIsLinear() ? 1 : 0);
         gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
-    if (gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK) &&
+    if (fx.isTracker() && gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK)) {
+        if (gParam->paramDefine(params, kOfxParamTypeDouble2D, kBoxTLParam, &props) == kOfxStatOK) {
+            gProp->propSetString(props, kOfxPropLabel, 0, "Box top left");
+            gProp->propSetString(props, kOfxParamPropHint, 0, "One corner of a box around the object, on the key frame.");
+            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute);
+            gProp->propSetString(props, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised);
+            gProp->propSetDouble(props, kOfxParamPropDefault, 0, 0.35), gProp->propSetDouble(props, kOfxParamPropDefault, 1, 0.65);
+            gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+        }
+        if (gParam->paramDefine(params, kOfxParamTypeDouble2D, kBoxBRParam, &props) == kOfxStatOK) {
+            gProp->propSetString(props, kOfxPropLabel, 0, "Box bottom right");
+            gProp->propSetString(props, kOfxParamPropHint, 0,
+                                 "The opposite corner. Put both corners on the same spot to pick the object under that point instead.");
+            gProp->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute);
+            gProp->propSetString(props, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised);
+            gProp->propSetDouble(props, kOfxParamPropDefault, 0, 0.65), gProp->propSetDouble(props, kOfxParamPropDefault, 1, 0.35);
+            gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+        }
+        if (gParam->paramDefine(params, kOfxParamTypeInteger, kKeyParam, &props) == kOfxStatOK) {
+            gProp->propSetString(props, kOfxPropLabel, 0, "Key frame");
+            gProp->propSetString(props, kOfxParamPropHint, 0,
+                                 "The frame the box is drawn on. Tracking runs from here, forwards and backwards; the first render of a "
+                                 "frame tracks every frame between it and the key frame.");
+            gProp->propSetInt(props, kOfxParamPropDefault, 0, 0);
+            gProp->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+        }
+        if (gParam->paramDefine(params, kOfxParamTypePushButton, kSetKeyParam, &props) == kOfxStatOK) {
+            gProp->propSetString(props, kOfxPropLabel, 0, "Use current frame as key frame");
+            gProp->propSetString(props, kOfxParamPropHint, 0, "Sets Key frame to the frame shown now.");
+        }
+    }
+    if (!fx.isTracker() && gParam && (params || gFx->getParamSet(effect, &params) == kOfxStatOK) &&
         gParam->paramDefine(params, kOfxParamTypeChoice, kSmoothParam, &props) == kOfxStatOK) {
         gProp->propSetString(props, kOfxPropLabel, 0, "Temporal smoothing");
         gProp->propSetString(props, kOfxParamPropHint, 0,
@@ -423,10 +525,36 @@ OfxStatus describeInContext(size_t index, OfxImageEffectHandle effect) {
     return kOfxStatOK;
 }
 
-// Smoothing needs the source frames around the one being rendered.
-OfxStatus framesNeeded(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs) {
+// Track Matte's button: Key frame = the current frame.
+OfxStatus instanceChanged(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
+    char *type = nullptr, *name = nullptr;
+    OfxTime time = 0;
+    if (!inArgs || gProp->propGetString(inArgs, kOfxPropType, 0, &type) != kOfxStatOK || !type || strcmp(type, kOfxTypeParameter) ||
+        gProp->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK || !name || strcmp(name, kSetKeyParam))
+        return kOfxStatReplyDefault;
+    gProp->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    OfxParamSetHandle ps = nullptr;
+    OfxParamHandle ph = nullptr;
+    if (gParam && gFx->getParamSet(effect, &ps) == kOfxStatOK && gParam->paramGetHandle(ps, kKeyParam, &ph, nullptr) == kOfxStatOK)
+        gParam->paramSetValue(ph, (int)std::lround(time));
+    return kOfxStatOK;
+}
+
+// Smoothing needs the source frames around the one being rendered; the tracker, the frames it has not tracked yet.
+OfxStatus framesNeeded(size_t index, OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs) {
     OfxTime time = 0;
     gProp->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    if (index < effects().size() && effects()[index].isTracker()) {  // the frames still to track, else this one
+        if (!outArgs) return kOfxStatReplyDefault;
+        int from = 0, to = 0;
+        if (!tracker::pending(index, (uint64_t)(uintptr_t)effect, intParam(effect, time, kKeyParam, 0), trackPrompt(effect, time),
+                              choiceParam(effect, time, kColourParam, hostIsLinear() ? 1 : 0) == 1, (int)std::lround(time), from, to))
+            from = to = (int)std::lround(time);
+        const std::string prop = std::string("OfxImageClipPropFrameRange_") + kOfxImageEffectSimpleSourceClipName;
+        gProp->propSetDouble(outArgs, prop.c_str(), 0, from);
+        gProp->propSetDouble(outArgs, prop.c_str(), 1, to);
+        return kOfxStatOK;
+    }
     const int r = std::clamp(choiceParam(effect, time, kSmoothParam, 0), 0, 2);
     if (r == 0 || !outArgs) return kOfxStatReplyDefault;
     const std::string prop = std::string("OfxImageClipPropFrameRange_") + kOfxImageEffectSimpleSourceClipName;
@@ -447,7 +575,8 @@ OfxStatus dispatch(size_t index, const char* action, const void* handle, OfxProp
     if (!strcmp(action, kOfxActionDescribe)) return describe(index, effect);
     if (!strcmp(action, kOfxImageEffectActionDescribeInContext)) return describeInContext(index, effect);
     if (!strcmp(action, kOfxImageEffectActionRender)) return render(index, effect, inArgs);
-    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) return framesNeeded(effect, inArgs, outArgs);
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) return framesNeeded(index, effect, inArgs, outArgs);
+    if (!strcmp(action, kOfxActionInstanceChanged)) return instanceChanged(effect, inArgs);
     // Resolve treats kOfxStatReplyDefault from CreateInstance as "plug-in not available".
     if (!strcmp(action, kOfxActionCreateInstance) || !strcmp(action, kOfxActionDestroyInstance)) return kOfxStatOK;
     return kOfxStatReplyDefault;

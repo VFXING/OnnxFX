@@ -60,6 +60,18 @@ struct EffectManifest {
     float outScale = 1, outOffset = 0;  // "output.scale", "output.offset": raw * scale + offset, before normalize
     bool outputBGR = false;   // "output.channel_order": "bgr" for 3-channel results
 
+    // "pipeline": a built-in multi-model effect instead of one image-to-image model. "sam2_video" is
+    // the object tracker (tracker.h): "model" is its image encoder, "pipeline.files" names the other
+    // graphs and its constants file (absolute paths here).
+    std::string pipeline;
+    std::vector<std::pair<std::string, std::wstring>> pipelineFiles;
+    std::wstring pipelineFile(const std::string& key) const {
+        for (const auto& [k, p] : pipelineFiles)
+            if (k == key) return p;
+        return {};
+    }
+    bool isTracker() const { return pipeline == "sam2_video"; }
+
     bool isClasses() const { return !classes.empty(); }
     // The effect's popup: classes or variants (never both). defaultClass is its default.
     bool hasChoice() const { return isClasses() || !variants.empty(); }
