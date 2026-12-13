@@ -124,7 +124,7 @@ The details, including the host quirks that cost the most time, are in [docs/hos
 |---|---|
 | DaVinci Resolve 20.1 free, Windows | Tested |
 | DaVinci Resolve Studio | Not tested yet |
-| Natron 2.5, Windows | Tested with the command-line renderer: all effects on the GPU, and temporal smoothing on an image sequence |
+| Natron 2.5, Windows | Tested with the command-line renderer (`tests/natron_render_test.py`): all effects and their Style and Line Art choices on the GPU, and temporal smoothing on an image sequence |
 | Other OpenFX hosts (Fusion, Nuke, Vegas) | Not tested yet |
 | macOS | Not built yet (needs a Core ML path) |
 | After Effects 2027, Windows | Tested: all eight effects and every Style, Line Art and Class choice render on the GPU (`tests/ae_render_test.jsx` renders them through the render queue without the mouse); Depth, Person Matte, Selfie Parts and Line Art also with temporal smoothing. 1080p preview with Person Matte: 16.7 frames/s with Strong smoothing |
