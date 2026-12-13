@@ -15,6 +15,17 @@ skipped folder is listed, with the reason, in `%TEMP%\OnnxFX\onnxfx.log`.
 > Hosts cache their plug-in list. DaVinci Resolve 20.1 rescans when the plug-in binary changes;
 > whether it notices a new folder in `%APPDATA%` without that is **not tested yet**.
 
+## Start from a draft
+
+`tools/inspect_model.py` reads an ONNX file and drafts the manifest: input size and layout, type,
+a Hugging Face `preprocessor_config.json` next to the model if there is one, and what the output
+looks like (a matte, a depth map, an RGB image or class scores). It marks every guess and refuses
+models OnnxFX cannot feed.
+
+```powershell
+python tools\inspect_model.py C:\Downloads\model.onnx --write "$env:APPDATA\OnnxFX\effects\my-effect"
+```
+
 ## Example
 
 The person matte that ships with OnnxFX ([effects/matte/manifest.json](../effects/matte/manifest.json)):
