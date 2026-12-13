@@ -81,7 +81,7 @@ def main():
             if isinstance(hh, int) and isinstance(ww, int) and hh > 0 and ww > 0:
                 man["input"]["resize"] = {"width": ww, "height": hh}
                 man["input"]["dims"] = None
-                notes.append(f"fixed input size {ww}x{hh}")
+                notes.append(f"fixed input size {ww}x{hh}; if the network is fully convolutional, tools/make_dynamic.py can free it (it checks)")
             else:
                 man["input"]["resize"] = {"short_side": 512, "multiple_of": 32}
                 notes.append("GUESS: short_side 512, multiple_of 32; check what the model was trained at")
@@ -151,6 +151,12 @@ def main():
             notes.append(f"output shape {d}: could not guess; see docs/manifest.md")
         if out_nhwc:
             man["output"]["layout"] = "nhwc"
+
+    ops = {n.op_type for n in g.node}
+    if "DequantizeLinear" in ops and any(i.name for i in g.initializer if i.data_type in (2, 3)):
+        notes.append("int8 weights (DequantizeLinear): if the CPU path fails, run tools/prepare_model.py with dequantize,fp16")
+    if not any(i.data_type == 10 for i in g.initializer) and len(g.initializer) and inp is not None:
+        notes.append("float32 weights: tools/convert_fp16.py usually runs 1.5-2x faster on the GPU (compare the output)")
 
     print()
     for n in notes:

@@ -62,7 +62,8 @@ model's own Hugging Face config, copied into the folder:
 | `label` | yes | Name shown in the host's effect list. |
 | `group` | no | Folder in the host's effect list. Default `OnnxFX`. |
 | `description`, `license`, `source` | no | Shown to people; not used by the plug-in. Please fill them in. |
-| `model` | yes | A file name, or `{ "gpu": "...", "cpu": "..." }` to use, say, fp16 on the GPU and fp32 on the CPU. Files must be inside the effect folder. |
+| `model` | yes, or `variants` | A file name, or `{ "gpu": "...", "cpu": "..." }` to use, say, fp16 on the GPU and fp32 on the CPU. Files must be inside the effect folder. |
+| `variants` | no | Several models behind one effect, picked with a popup: `{ "label": "Style", "default": "Candy", "models": [ { "name": "Mosaic", "model": "mosaic.onnx" }, { "name": "Candy", "model": "candy.onnx" } ] }`. 2 to 100 models; each `model` is written like the top-level one. They share `input` and `output`, so they must take and give the same kind of tensors (different weights, same job). Not combined with `model` or `output.classes`. `label` defaults to `Style`, `default` to the first. |
 | `input.resize` | yes | One of `{ "short_side": N }`, `{ "width": W, "height": H }` or `{ "native": true }` (the frame's own size). Add `"multiple_of": K` if the model needs sides divisible by K. |
 | `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`. Default `[0,0,0]` and `[1,1,1]`. |
 | `input.range` | no | `1` (pixels 0..1, default) or `255` (pixels 0..255, before mean/std: for models that expect `mean: [123.675, 116.28, 103.53]`, or uint8 input). |
@@ -106,6 +107,20 @@ Check a new effect before opening a host:
 ```
 
 `python tools\image_io.py to-raw photo.jpg frame.f32 1920` makes the raw test frame and prints its size.
+
+## Fixing a model that does not fit
+
+Three tools in `tools/` repair common problems; `tools/prepare_model.py in.onnx out.onnx step,step,...`
+runs them in order, and `scripts/get_models.ps1` uses it for the bundled effects.
+
+| Problem | Step | What it does |
+|---|---|---|
+| Fixed input size (224×224, 640×480...) on a network that would work at any size | `dynamic` (`tools/make_dynamic.py`) | Makes height and width free. `make_dynamic.py` alone also runs the result at another size and says whether the output follows. Models with fixed reshapes or fully connected layers fail that check: keep them at their size. |
+| Slow on the GPU, file too big | `fp16` (`tools/convert_fp16.py`) | Float16 weights and maths, float32 input and output. Usually 1.5–2× faster on DirectML. Compare with the float32 model in `bench_effect.exe` (`--out`). |
+| `fp16` gives an invalid graph (a graph output also used inside the model) | `fp16-io` | Float16 inputs and outputs too; OnnxFX converts them. |
+| Works on the GPU but fails on the CPU in a `DequantizeLinear` node | `dequantize` (`tools/dequantize_weights.py`) | Stores int8 weights back as float (per tensor, per channel or blocked). Same results; the file grows, so follow with `fp16`. |
+
+Example, as used for the Edges effect: `dequantize,fp16-io,dynamic`.
 
 ## Licences
 
