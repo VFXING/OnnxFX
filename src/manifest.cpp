@@ -55,6 +55,24 @@ bool getInt(const json::Value& obj, const char* key, int& out, int lo, int hi, s
     out = (int)v->n;
     return true;
 }
+bool getFloat(const json::Value& obj, const char* key, float& out, std::string& err) {
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isNumber() || !std::isfinite(v->n)) {
+        err = std::string("\"") + key + "\" must be a number";
+        return false;
+    }
+    out = (float)v->n;
+    return true;
+}
+bool getChannelOrder(const json::Value& obj, const char* section, bool& bgr, std::string& err) {
+    std::string order = "rgb";
+    if (!getString(obj, "channel_order", order, err, false)) return false;
+    if (order == "rgb") bgr = false;
+    else if (order == "bgr") bgr = true;
+    else { err = std::string("\"") + section + ".channel_order\" must be rgb or bgr"; return false; }
+    return true;
+}
 bool getVec3(const json::Value& obj, const char* key, std::array<float, 3>& out, std::string& err) {
     const json::Value* v = obj.find(key);
     if (!v) return true;
@@ -185,6 +203,9 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getVec3(*input, "mean", m.mean, err) || !getVec3(*input, "std", m.stdev, err)) return false;
     if (std::any_of(m.stdev.begin(), m.stdev.end(), [](float s) { return s == 0.0f; })) { err = "\"input.std\" values must not be 0"; return false; }
     if (!parseLayout(*input, "input", m.inputNHWC, err)) return false;
+    if (!getChannelOrder(*input, "input", m.inputBGR, err)) return false;
+    if (!getFloat(*input, "range", m.inputRange, err)) return false;
+    if (m.inputRange != 1 && m.inputRange != 255) { err = "\"input.range\" must be 1 (pixels 0..1) or 255 (pixels 0..255)"; return false; }
     if (const json::Value* dims = input->find("dims")) {
         if (dims->type == json::Value::Type::Null) m.pinDims = false;
         else if (!dims->isObject() || !getString(*dims, "batch", m.dimBatch, err, false) ||
@@ -199,6 +220,9 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!output) return false;
     if (!output->isObject()) { err = "\"output\" must be an object"; return false; }
     if (!parseLayout(*output, "output", m.outputNHWC, err)) return false;
+    if (!getString(*output, "name", m.outputName, err, false) || !getInt(*output, "index", m.outputIndex, 0, 255, err)) return false;
+    if (!getFloat(*output, "scale", m.outScale, err) || !getFloat(*output, "offset", m.outOffset, err)) return false;
+    if (!getChannelOrder(*output, "output", m.outputBGR, err)) return false;
     if (const json::Value* classes = output->find("classes")) {
         if (!parseClasses(*classes, m, err)) return false;
         m.outChannels = (int)m.classes.size();

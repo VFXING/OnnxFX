@@ -78,6 +78,7 @@ int wmain(int argc, wchar_t** argv) {
     modelInputSize(fx, w, h, mw, mh);
     OpenOptions opt;
     if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
+    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex;
     opt.directML = (ep == L"dml");
     opt.deviceId = _wtoi(get(L"--device", std::to_wstring(bestAdapterIndex()).c_str()).c_str());
     if (opt.directML && get(L"--legacy") != L"1") {
@@ -91,6 +92,11 @@ int wmain(int argc, wchar_t** argv) {
     auto t0 = Clock::now();
     if (!model.open(rt, opt.directML ? fx.modelGpu : fx.modelCpu, opt, err)) { printf("FAIL: open: %s\n", err.c_str()); return 1; }
     printf("provider %s, session create %.0f ms\n", model.provider().c_str(), ms(t0, Clock::now()));
+    printf("%s\n", model.describe().c_str());
+    if (int fw, fh; model.fixedInputSize(fx.inputNHWC, fw, fh) && (fw != mw || fh != mh)) {
+        printf("model input fixed at %dx%d, using it instead of %dx%d\n", fw, fh, mw, mh);
+        mw = fw, mh = fh;
+    }
 
     if (a.count(L"--frames")) {
         const int r = std::clamp(_wtoi(get(L"--smooth", L"0").c_str()), 0, 2);

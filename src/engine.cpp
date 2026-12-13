@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <atomic>
 #include <mutex>
 
 #include "log.h"
@@ -51,6 +52,12 @@ struct EffectState {
     int mw = 0, mh = 0;
     bool gpuFailed = false, failed = false;
     int frames = 0;
+    // The model's own input size when it declares a fixed one (0 until known). Read without the
+    // lock before a frame is prepared; a stale 0 only costs one re-preparation under the lock.
+    std::atomic<int> fixedW{0}, fixedH{0};
+    EffectState() = default;
+    EffectState(EffectState&& o) noexcept : model(o.model), mw(o.mw), mh(o.mh), gpuFailed(o.gpuFailed), failed(o.failed), frames(o.frames),
+        fixedW(o.fixedW.load()), fixedH(o.fixedH.load()) {}
 };
 std::vector<EffectState> gStates;
 
@@ -103,6 +110,7 @@ OnnxModel* ensureModel(size_t index, int mw, int mh) {
 
     OpenOptions opt;
     if (fx.pinDims) opt.fixedDims = {{fx.dimBatch, 1}, {fx.dimHeight, mh}, {fx.dimWidth, mw}};
+    opt.outputName = fx.outputName, opt.outputIndex = fx.outputIndex;
     const std::string size = std::to_string(mw) + "x" + std::to_string(mh);
     std::string err;
     if (env("ONNXFX_EP", "dml") == "dml" && !st.gpuFailed && ensureDml()) {
@@ -112,6 +120,7 @@ OnnxModel* ensureModel(size_t index, int mw, int mh) {
         auto* m = new OnnxModel();
         const auto t0 = std::chrono::steady_clock::now();
         if (m->open(gOrt, fx.modelGpu, opt, err)) {
+            if (traceOn()) log(fx.id + ": " + m->describe());
             log(fx.id + ": " + narrow(fx.modelGpu.substr(fx.modelGpu.find_last_of(L"\\") + 1)) + " " + size + " opened on " +
                 m->provider() + " in " +
                 std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
@@ -160,6 +169,7 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
         sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
     modelInputSize(sized, w, h, fi.mw, fi.mh);
+    if (const int fw = gStates[index].fixedW.load(); fw > 0) fi.mw = fw, fi.mh = gStates[index].fixedH.load();
 
     auto t0 = Clock::now();
     uint64_t key = temporal::mixKey(index, instance);
@@ -199,6 +209,16 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
         if (lookup(gCache.peek(key))) return true;  // another render thread computed it while we waited
         OnnxModel* m = ensureModel(index, fi.mw, fi.mh);
         if (!m) return false;
+        // A model with a fixed input size gets that size, whatever the manifest's resize says.
+        if (int fw, fh; m->fixedInputSize(fx.inputNHWC, fw, fh) && (fw != fi.mw || fh != fi.mh)) {
+            EffectState& st = gStates[index];
+            if (!st.fixedW.load())
+                log(fx.id + ": the model's input is fixed at " + std::to_string(fw) + "x" + std::to_string(fh) + ", using that instead of " +
+                    std::to_string(fi.mw) + "x" + std::to_string(fi.mh));
+            st.fixedW = fw, st.fixedH = fh, st.mw = fw, st.mh = fh;  // st.mw/mh: the open session fits this size
+            fi.mw = fw, fi.mh = fh;
+            processing::toTensor(rowTop, w, h, fi.mw, fi.mh, fx, tensor, linear);
+        }
         fi.provider = m->provider();
         auto t1 = Clock::now();
         if (!m->runRaw(tensor.data(), fx.inputShape(fi.mw, fi.mh), raw, shape, err)) {

@@ -25,6 +25,8 @@ struct EffectManifest {
     std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
     bool pinDims = true;
     bool inputNHWC = false;  // "input.layout": "nhwc" (channels last, common in TensorFlow exports)
+    float inputRange = 1;    // "input.range": pixels are 0..1 (1) or 0..255 (255) before mean/std
+    bool inputBGR = false;   // "input.channel_order": "bgr" (OpenCV / Caffe models)
 
     int outChannels = 1;     // 1 (grey or alpha), 3 (RGB), or the number of classes
     enum class Normalize { MinMax, Clamp, Sigmoid, None } normalize = Normalize::None;
@@ -35,6 +37,10 @@ struct EffectManifest {
     std::vector<std::string> classes;
     int defaultClass = 0;
     bool outputNHWC = false;  // "output.layout": "nhwc"
+    std::string outputName;   // "output.name": which model output to read (default: output.index)
+    int outputIndex = 0;      // "output.index"
+    float outScale = 1, outOffset = 0;  // "output.scale", "output.offset": raw * scale + offset, before normalize
+    bool outputBGR = false;   // "output.channel_order": "bgr" for 3-channel results
 
     bool isClasses() const { return !classes.empty(); }
     bool singleResult() const { return outChannels == 1 || isClasses(); }  // grey/alpha result

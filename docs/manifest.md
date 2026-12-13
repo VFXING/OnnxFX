@@ -53,25 +53,39 @@ model's own Hugging Face config, copied into the folder:
 | `description`, `license`, `source` | no | Shown to people; not used by the plug-in. Please fill them in. |
 | `model` | yes | A file name, or `{ "gpu": "...", "cpu": "..." }` to use, say, fp16 on the GPU and fp32 on the CPU. Files must be inside the effect folder. |
 | `input.resize` | yes | One of `{ "short_side": N }`, `{ "width": W, "height": H }` or `{ "native": true }` (the frame's own size). Add `"multiple_of": K` if the model needs sides divisible by K. |
-| `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`, pixels in 0..1. Default `[0,0,0]` and `[1,1,1]`. |
+| `input.mean`, `input.std` | no | Per-channel normalisation: the model sees `(pixel - mean) / std`. Default `[0,0,0]` and `[1,1,1]`. |
+| `input.range` | no | `1` (pixels 0..1, default) or `255` (pixels 0..255, before mean/std: for models that expect `mean: [123.675, 116.28, 103.53]`, or uint8 input). |
+| `input.channel_order` | no | `rgb` (default) or `bgr` (OpenCV and Caffe models). |
 | `input.dims` | no | Names of the model's symbolic batch, height and width dimensions, default `batch_size`, `height`, `width`. OnnxFX pins them to the real size, which makes DirectML much faster. Use `""` for a dimension that is already fixed, or `null` to skip pinning. |
 | `input.layout`, `output.layout` | no | `nchw` (default) or `nhwc` for channels-last tensors. |
 | `output.channels` | no | `1` (a single map such as depth or a matte) or `3` (an RGB image). Default `1`. |
 | `output.normalize` | no | `minmax` (stretch each frame to 0..1), `clamp` (cut to 0..1), `sigmoid` (for models that output logits, such as most binary segmentation models) or `none`. Default `none`. |
 | `output.classes` | no | For segmentation models whose output has one score plane per class: a list of class names in output order, or the name of a Hugging Face `config.json` in the folder whose `id2label` gives them. The effect gets a **Class** control and shows the chosen class's probability (softmax over all classes, 0 to 1). Not combined with `channels` or `normalize`. 2 to 1000 classes. |
 | `output.class` | no | With `classes`: the class selected by default, by name. Default: the first. |
+| `output.name`, `output.index` | no | Which output to use when the model has several: by name, or by number from 0. Default: the first. |
+| `output.scale`, `output.offset` | no | The output becomes `raw * scale + offset` before `normalize`. For a model that outputs -1..1 (tanh) use `0.5` and `0.5`; for 0..255 use `scale: 0.00392157`. Not used with `classes`. |
+| `output.channel_order` | no | `rgb` (default) or `bgr`, for 3-channel outputs. |
 | `output.view` | no | For 1-channel and class effects, the default of the effect's **Output** control: `grey` or `alpha` (the source, cut out by the result). Default `grey`. |
 
 ## What a model must look like
 
-- One input: float32, shape `[batch, 3, height, width]`, RGB.
-- One output (the first is used): float32, shape ending in `[height, width]` for 1 channel,
-  `[3, height, width]` for RGB, or `[classes, height, width]` for class scores (logits). The output
-  may be smaller than the input; it is resized to the frame.
+- One input, shape `[batch, 3, height, width]` or `[3, height, width]` (or channels last with
+  `"layout": "nhwc"`). Type float32, float16, float64, uint8 or int8: OnnxFX converts. For uint8
+  input set `"range": 255`.
+- If the input has a fixed height and width, OnnxFX uses that size whatever `resize` says, and logs it.
+- Any number of outputs; the one used is the first, or the one `output.name` / `output.index`
+  picks. Its shape ends in `[height, width]` for 1 channel, `[3, height, width]` for RGB, or
+  `[classes, height, width]` for class scores (logits). Type float32, float16, float64 or an
+  integer type (a label map, for example). The output may be smaller than the input; it is
+  resized to the frame.
+- A model with two or more inputs is refused with a message that lists them.
 - Channels first (NCHW) by default. For channels-last models (NHWC, common in TensorFlow
   conversions) set `"layout": "nhwc"` on `input`, `output` or both.
 - Opset supported by ONNX Runtime 1.24, and by DirectML for the GPU path. If the GPU session fails,
   the effect falls back to the CPU and logs why.
+
+`tests/compat_test.py` runs tiny models with each of these shapes and types through the plug-in's
+code on the CPU and the GPU.
 
 Check a new effect before opening a host:
 
