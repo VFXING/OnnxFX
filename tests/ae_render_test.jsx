@@ -1,0 +1,89 @@
+// Renders every OnnxFX effect (and each of its popup choices) in After Effects, without the mouse.
+//
+//   "C:\Program Files\Adobe\Adobe After Effects 2027\Support Files\AfterFX.exe" -r E:\OnnxFX\tests\ae_render_test.jsx
+//
+// Needs Edit > Settings > Scripting & Expressions > "Allow Scripts to Write Files and Access Network".
+// Reads the clip and output folder from %ONNXFX_AE_CLIP% and %ONNXFX_AE_OUT% (defaults below), makes a
+// 1920x1080 comp per case, renders 3 frames through the render queue with the default output module
+// (H.264 .mp4 in After Effects 2027), writes report.txt in the output folder and quits After Effects
+// without saving. Look at the files, or compare them with a script.
+// If After Effects was force-closed before, it first asks about Safe Mode: choose Continue.
+(function () {
+    var clipPath = $.getenv("ONNXFX_AE_CLIP") || "C:/Users/Public/onnxfx_test.mp4";
+    var outDir = new Folder($.getenv("ONNXFX_AE_OUT") || Folder.temp.fsName + "/OnnxFX/ae_test");
+    var quit = $.getenv("ONNXFX_AE_KEEP_OPEN") !== "1";
+    if (!outDir.exists) outDir.create();
+    // Each line goes to report.txt at once, so a failure shows how far the script got.
+    var reportFile = new File(outDir.fsName + "/report.txt");
+    reportFile.encoding = "UTF-8";
+    reportFile.open("w");
+    function say(s) { reportFile.writeln(String(s)); }
+    function errText(e) {
+        try { return (e && e.message ? e.message : String(e)) + (e && e.line ? " (line " + e.line + ")" : ""); } catch (x) { return "unknown error"; }
+    }
+    var step = "start";
+
+    // [effect match name, popup property name or null, popup choice (1-based) or null]
+    var cases = [
+        ["OnnxFX Depth", null, null],
+        ["OnnxFX Person Matte", null, null],
+        ["OnnxFX Selfie Parts", "Class", 2],
+        ["OnnxFX Line Art", "Style", 1],
+        ["OnnxFX Line Art", "Style", 2],
+        ["OnnxFX Object Matte", null, null],
+        ["OnnxFX Style", "Style", 1],
+        ["OnnxFX Style", "Style", 2],
+        ["OnnxFX Style", "Style", 3],
+        ["OnnxFX Style", "Style", 4],
+        ["OnnxFX Style", "Style", 5],
+        ["OnnxFX Edges", null, null],
+        ["OnnxFX Sky Matte", null, null]
+    ];
+
+    app.beginSuppressDialogs();
+    try {
+        step = "new project"; say(step);
+        app.newProject();
+        step = "import " + clipPath; say(step);
+        var footage = app.project.importFile(new ImportOptions(new File(clipPath)));
+        say("clip: " + clipPath + " " + footage.width + "x" + footage.height);
+        var rq = app.project.renderQueue;
+        var items = [];
+        for (var i = 0; i < cases.length; i++) {
+            var c = cases[i];
+            step = "set up " + c[0] + (c[2] ? " #" + c[2] : "");
+            var tag = c[0].replace(/^OnnxFX /, "").replace(/ /g, "_") + (c[2] ? "_" + c[2] : "");
+            var comp = app.project.items.addComp(tag, 1920, 1080, 1, 3 / footage.frameRate, footage.frameRate);
+            var layer = comp.layers.add(footage);
+            layer.startTime = -5;  // frames from 5 s in
+            if (!layer.Effects.canAddProperty(c[0])) { say("FAIL " + tag + ": effect not installed"); continue; }
+            var fx = layer.Effects.addProperty(c[0]);
+            if (c[1]) {
+                var p = fx.property(c[1]);
+                if (!p) { say("FAIL " + tag + ": no \"" + c[1] + "\" popup"); continue; }
+                p.setValue(c[2]);
+            }
+            var item = rq.items.add(comp);
+            var om = item.outputModule(1);
+            om.file = new File(outDir.fsName + "/" + tag);  // the output module adds the extension
+            items.push([item, tag]);
+        }
+        step = "render";
+        say("rendering " + items.length + " comps");
+        var t0 = new Date().getTime();
+        rq.render();
+        say("render queue: " + ((new Date().getTime() - t0) / 1000).toFixed(1) + " s for " + items.length + " comps");
+        for (var j = 0; j < items.length; j++) {
+            var st = items[j][0].status;
+            say((st === RQItemStatus.DONE ? "ok   " : "FAIL ") + items[j][1] + " status " + st);
+        }
+    } catch (e) {
+        say("FAIL at step \"" + step + "\": " + errText(e));
+    }
+    app.endSuppressDialogs(false);
+    reportFile.close();
+    if (quit) {
+        app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);
+        app.quit();
+    }
+})();

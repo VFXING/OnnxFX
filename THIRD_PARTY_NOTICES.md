@@ -15,6 +15,7 @@ each under its own licence.
 | [U²-Net](https://github.com/xuebinqin/U-2-Net) salient object detection, ONNX export by [rembg](https://github.com/danielgatis/rembg) (MIT), converted to float16 | — | Apache-2.0 | downloaded and converted by `scripts/get_models.ps1` | `effects/object/*.onnx` |
 | [DexiNed](https://github.com/xavysp/DexiNed) edge detection, ONNX export by [OpenCV Zoo](https://huggingface.co/opencv/edge_detection_dexined), converted | — | MIT | downloaded and converted by `scripts/get_models.ps1` | `effects/edges/*.onnx` |
 | Fast neural style (Mosaic, Candy, Rain Princess, Udnie, Pointillism) from the [ONNX Model Zoo](https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style), trained with [pytorch/examples](https://github.com/pytorch/examples/tree/main/fast_neural_style) | — | BSD-3-Clause | downloaded and converted by `scripts/get_models.ps1` | `effects/style/*.onnx` |
+| Sky segmentation by [xiongzhu666](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) (a U²-Net), ONNX copy by [Jianyuan Wang](https://huggingface.co/JianyuanWang/skyseg), converted to float16 | — | MIT | downloaded and converted by `scripts/get_models.ps1` | `effects/sky/*.onnx` |
 | [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet), ONNX export by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | — | MIT | downloaded by `scripts/get_models.ps1` (not in the release) | `effects/object_hq/*.onnx` |
 
 `scripts/setup_deps.ps1` copies the ONNX Runtime and DirectML licence texts to

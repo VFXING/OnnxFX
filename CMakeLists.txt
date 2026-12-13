@@ -89,6 +89,7 @@ if(EXISTS "${AE_SDK_DIR}/Headers/AE_Effect.h")
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/object" "${AE_OUT}/effects/object"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/style" "${AE_OUT}/effects/style"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/edges" "${AE_OUT}/effects/edges"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/effects/sky" "${AE_OUT}/effects/sky"
     COMMENT "Assembling build/ae/OnnxFX")
 else()
   message(STATUS "After Effects SDK not found at ${AE_SDK_DIR}: skipping the AE plug-in")
