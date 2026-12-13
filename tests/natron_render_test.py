@@ -3,6 +3,7 @@
 #   $env:OFX_PLUGIN_PATH = "E:\OnnxFX\build\bundle"
 #   $env:ONNXFX_NATRON_SRC = "C:\path\to\photo.jpg"; $env:ONNXFX_NATRON_OUT = "C:\path\to\out"
 #   NatronRenderer.exe -t E:\OnnxFX\tests\natron_render_test.py
+#   ($env:ONNXFX_CASE = one case; $env:ONNXFX_NATRON_STRAIGHT = "1" for a source with straight alpha, e.g. for remove)
 #
 # Writes <out>/<case>.tif per case (TIFF: Natron's PNG writer was sometimes corrupt in our runs) and
 # prints "CASE <name>: rendered" or the reason it could not. The popup ("class") selects a class or
@@ -19,6 +20,11 @@ print("ONNXFX PLUGINS: " + ", ".join(ids))
 
 read = app.createNode("fr.inria.openfx.ReadOIIO")
 read.getParam("filename").setValue(SRC)
+if os.environ.get("ONNXFX_NATRON_STRAIGHT") == "1":  # the file has straight alpha (Natron may assume premultiplied)
+    prm = read.getParam("filePremult")
+    print("filePremult was %s" % prm.getOption(prm.getValue()))
+    prm.setValue(2)
+    print("filePremult now %s" % prm.getOption(prm.getValue()))
 
 # (plugin id, popup index or None, case name)
 cases = [("com.onnxfx.object-matte", None, "object_matte"),
@@ -28,7 +34,9 @@ cases = [("com.onnxfx.object-matte", None, "object_matte"),
          ("com.onnxfx.line-art", 1, "line_art_bold"),
          ("com.onnxfx.style", 0, "style_mosaic"),
          ("com.onnxfx.style", 3, "style_udnie"),
-         ("com.onnxfx.matte", None, "person_matte")]
+         ("com.onnxfx.matte", None, "person_matte"),
+         # needs a source with a transparent hole (e.g. a PNG with alpha) and effects/remove's model
+         ("com.onnxfx.remove", None, "remove")]
 
 only = os.environ.get("ONNXFX_CASE")
 for plugin, choice, name in cases:
