@@ -1,5 +1,5 @@
 # Downloads the model files for the bundled effects into effects/<name>/, next to each manifest.
-# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0.
+# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0 or MIT.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -17,7 +17,15 @@ $models = @(
     # Google MediaPipe selfie multiclass 256x256 (Apache-2.0), ONNX conversion pinned to commit 6db8421:
     # https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX
     @{ Effect = 'selfie'; File = 'selfie_multiclass_256.onnx'; Sha256 = '35EC1ECD9EE7F85073C99C00020B7F6751B69506EEACF683BC8665F6117F85B0'
-       Url = 'https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/resolve/6db8421a7150ac20558f2c24675078eb3a1a04d0/onnx/model.onnx' }
+       Url = 'https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/resolve/6db8421a7150ac20558f2c24675078eb3a1a04d0/onnx/model.onnx' },
+    # BiRefNet lite (MIT), ONNX conversion pinned to commit de15b22: https://huggingface.co/onnx-community/BiRefNet_lite-ONNX
+    # (upstream: https://github.com/ZhengPeng7/BiRefNet)
+    @{ Effect = 'object'; File = 'birefnet_lite_fp16.onnx'; Sha256 = 'D39B897CEB16AE654C1731F3DBA0CF9B368D9CAE74B5A57459B455CC8BFEC402'
+       Url = 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx' },
+    # Informative Drawings, line-art style (MIT, https://github.com/carolineec/informative-drawings),
+    # ONNX conversion pinned to commit d38eccb: https://huggingface.co/rocca/informative-drawings-line-art-onnx
+    @{ Effect = 'lineart'; File = 'informative_drawings_lineart.onnx'; Sha256 = '1FEF40B8F7126D827E30FBEBCCF95AE9B0B391795DF926BF9366A821BAD4F498'
+       Url = 'https://huggingface.co/rocca/informative-drawings-line-art-onnx/resolve/d38eccbd448cdcd228fb81d708506e5e60b41ccb/model.onnx' }
 )
 
 foreach ($m in $models) {

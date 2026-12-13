@@ -182,6 +182,10 @@ inline bool modelResult(std::vector<float>& raw, const std::vector<int64_t>& sha
         for (float& v : raw) v = (v - lo) / range;
     } else if (m.normalize == EffectManifest::Normalize::Clamp) {
         for (float& v : raw) v = std::clamp(v, 0.0f, 1.0f);
+    } else if (m.normalize == EffectManifest::Normalize::Sigmoid) {  // logits -> 0..1
+        parallelFor((int)raw.size(), [&](int a, int b) {
+            for (int i = a; i < b; ++i) raw[i] = 1.0f / (1.0f + std::exp(-raw[i]));
+        }, 65536);
     }
     return true;
 }

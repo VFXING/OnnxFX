@@ -222,8 +222,9 @@ bool parseManifest(const json::Value& root, EffectManifest& m, std::string& err)
     if (!getString(*output, "normalize", norm, err, false) || !getString(*output, "view", view, err, false)) return false;
     if (norm == "minmax") m.normalize = EffectManifest::Normalize::MinMax;
     else if (norm == "clamp") m.normalize = EffectManifest::Normalize::Clamp;
+    else if (norm == "sigmoid") m.normalize = EffectManifest::Normalize::Sigmoid;
     else if (norm == "none") m.normalize = EffectManifest::Normalize::None;
-    else { err = "\"output.normalize\" must be minmax, clamp or none"; return false; }
+    else { err = "\"output.normalize\" must be minmax, clamp, sigmoid or none"; return false; }
     if (view == "grey") m.defaultView = EffectManifest::View::Grey;
     else if (view == "alpha") m.defaultView = EffectManifest::View::Alpha;
     else { err = "\"output.view\" must be grey or alpha"; return false; }

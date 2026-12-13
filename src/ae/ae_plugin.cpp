@@ -46,10 +46,11 @@ struct Slot {
     const char* matchName;
     const char* entry;
 };
-constexpr std::array<Slot, 3> kSlots = {{
+constexpr std::array<Slot, 4> kSlots = {{
     {"depth", "OnnxFX Depth", "OnnxFX Depth", "EntryDepth"},
     {"matte", "OnnxFX Person Matte", "OnnxFX Person Matte", "EntryMatte"},
     {"selfie-parts", "OnnxFX Selfie Parts", "OnnxFX Selfie Parts", "EntrySelfie"},
+    {"line-art", "OnnxFX Line Art", "OnnxFX Line Art", "EntryLineArt"},
 }};
 constexpr A_u_long kVersion = PF_VERSION(0, 1, 0, PF_Stage_RELEASE, 1);  // matches AE_Effect_Version in the PiPL
 constexpr PF_OutFlags kOutFlags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_WIDE_TIME_INPUT;
@@ -348,6 +349,7 @@ PF_Err effectMain(int slot, PF_Cmd cmd, PF_InData* in_data, PF_OutData* out_data
 ONNXFX_ENTRY(EntryDepth, 0)
 ONNXFX_ENTRY(EntryMatte, 1)
 ONNXFX_ENTRY(EntrySelfie, 2)
+ONNXFX_ENTRY(EntryLineArt, 3)
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
                                                      SPBasicSuite* inSPBasicSuitePtr, const char* inHostName,
