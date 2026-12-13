@@ -49,6 +49,8 @@
         ["OnnxFX Style", "Style", 5],
         ["OnnxFX Edges", null, null],
         ["OnnxFX Sky Matte", null, null],
+        ["OnnxFX Upscale", "Enlarged by", 1],
+        ["OnnxFX Upscale", "Enlarged by", 2],
         ["OnnxFX Remove", null, null, "mask"]
     ];
     // ONNXFX_AE_ONLY: a comma-separated list of effect names to keep (e.g. "OnnxFX Person Matte,OnnxFX Style").

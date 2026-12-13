@@ -200,8 +200,8 @@ bool computeFrame(size_t index, uint64_t instance, double time, const RowFn& row
     EffectManifest sized = fx;
     if (fx.resize == EffectManifest::Resize::ShortSide && !env("ONNXFX_SHORT", "").empty())
         sized.shortSide = std::clamp(std::stoi(env("ONNXFX_SHORT", "518")), 32, 4096);
-    modelInputSize(sized, w, h, fi.mw, fi.mh);
     const int variant = fx.variantOf(cls);
+    modelInputSize(sized, w, h, fi.mw, fi.mh, variant);
     ModelSlot& slot = gStates[index].slots[variant];
     if (const int fw = slot.fixedW.load(); fw > 0) fi.mw = fw, fi.mh = slot.fixedH.load();
 

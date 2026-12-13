@@ -61,10 +61,15 @@ the CPU.
 | **Line Art** | The frame as a drawing, dark lines on white. Fine or Bold | [Informative Drawings](https://github.com/carolineec/informative-drawings) (MIT) | ~45 ms |
 | **Style** | Repaints the frame: Mosaic, Candy, Rain Princess, Udnie or Pointillism | [Fast neural style](https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style) (BSD-3-Clause) | ~69 ms |
 | **Edges** | White edges on black, cleaner than a Find Edges filter | [DexiNed](https://github.com/xavysp/DexiNed) (MIT) | ~30 ms |
+| **Upscale** | Brings back sharp edges in footage that was enlarged (a small clip on a bigger timeline, a zoom). Pick 2x or 4x, how much it was enlarged. Edges come back clean; fine texture turns smoother | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) general x4v3 (BSD-3-Clause) | ~54 ms (4x), ~135 ms (2x) |
 | **Remove** (add-on) | Removes objects: mask one out (a Subtract mask in After Effects) and the hole is filled from its surroundings. Works at 512×512, so large fills are soft | [LaMa](https://github.com/advimman/lama) (Apache-2.0) | ~250 ms |
 | **Object Matte HQ** (build from source) | Finer subject mattes, for final renders | [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet) (MIT) | ~2 s |
 
 Times are for an RTX 3060 Ti; more measurements are in [docs/performance.md](docs/performance.md).
+
+**Upscale works on the enlarged picture.** An effect sees a layer's own pixels, before the host scales
+it, so apply Upscale where the footage is already at the bigger size: in After Effects, on a precomp
+that contains the scaled layer (or on an adjustment layer above it).
 
 Every effect has:
 

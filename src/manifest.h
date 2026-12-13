@@ -28,12 +28,13 @@ struct EffectManifest {
     struct Variant {
         std::string name;
         std::wstring modelGpu, modelCpu;
+        int divide = 0;  // > 0: overrides input.resize.divide for this variant
     };
     std::vector<Variant> variants;
     std::string variantLabel = "Style";
 
-    enum class Resize { ShortSide, Fixed, Native } resize = Resize::ShortSide;
-    int shortSide = 518, fixedW = 0, fixedH = 0, multipleOf = 1;
+    enum class Resize { ShortSide, Fixed, Native, Divide } resize = Resize::ShortSide;
+    int shortSide = 518, fixedW = 0, fixedH = 0, multipleOf = 1, divide = 1;
     std::array<float, 3> mean{0, 0, 0}, stdev{1, 1, 1};
     std::string dimBatch = "batch_size", dimHeight = "height", dimWidth = "width";
     bool pinDims = true;
@@ -97,6 +98,7 @@ struct DiscoveredEffects {
 DiscoveredEffects discoverEffects(const std::vector<std::wstring>& roots);
 
 // Model input size for a frame of w x h.
-void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh);
+// The model input size for a w x h frame; variant (when >= 0) may override the resize with its own "divide".
+void modelInputSize(const EffectManifest& m, int w, int h, int& mw, int& mh, int variant = -1);
 
 }  // namespace onnxfx

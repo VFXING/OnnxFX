@@ -1,5 +1,5 @@
 # Downloads the model files for the bundled effects into effects/<name>/, next to each manifest.
-# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0 or MIT.
+# Every file is checked against a known SHA-256 hash. All models here are Apache-2.0, MIT or BSD-3-Clause.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -51,7 +51,18 @@ $models = @(
     # ONNX copy pinned to commit 3ba8c6d: https://huggingface.co/JianyuanWang/skyseg
     @{ Effect = 'sky'; File = 'skyseg.onnx'; Sha256 = 'AB9C34C64C3D821220A2886A4A06DA4642FFA14D5B30E8D5339056A089AA1D39'
        Url = 'https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx'
-       Steps = 'fp16'; Out = 'skyseg_fp16.onnx' }
+       Steps = 'fp16'; Out = 'skyseg_fp16.onnx' },
+    # Real-ESRGAN realesr-general-x4v3 (BSD-3-Clause, https://github.com/xinntao/Real-ESRGAN), float ONNX export by
+    # Qualcomm AI Hub release v0.68.0 (https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3). A zip; the model
+    # inside keeps its weights in a .data file next to it. Fixed at 128x128, so made size-free.
+    @{ Effect = 'upscale'; File = 'real_esrgan_general_x4v3-onnx-float.zip'; Sha256 = 'B9201FD659B77335FCD746BDE63D30A989C86A6F479744127A7678DF806682C5'
+       Url = 'https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip'
+       Zip = 'real_esrgan_general_x4v3-onnx-float\real_esrgan_general_x4v3_onnx\real_esrgan_general_x4v3.onnx'
+       Steps = 'fp16,dynamic'; Out = 'realesr_general_x4v3_fp16.onnx' },
+    @{ Effect = 'upscale'; File = 'real_esrgan_general_x4v3-onnx-float.zip'; Sha256 = 'B9201FD659B77335FCD746BDE63D30A989C86A6F479744127A7678DF806682C5'
+       Url = 'https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip'
+       Zip = 'real_esrgan_general_x4v3-onnx-float\real_esrgan_general_x4v3_onnx\real_esrgan_general_x4v3.onnx'
+       Steps = 'dynamic'; Out = 'realesr_general_x4v3_fp32.onnx' }
 )
 # Fast neural style (BSD-3-Clause, https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style),
 # copies on https://huggingface.co/onnxmodelzoo pinned by commit. Fixed at 224x224, so made size-free.
@@ -84,6 +95,11 @@ foreach ($m in $models) {
     $hash = (Get-FileHash $dst -Algorithm SHA256).Hash
     if ($hash -ne $m.Sha256) { Remove-Item $dst; throw "SHA-256 mismatch for $($m.File): $hash" }
     Write-Host "$($m.Effect)\$($m.File): $((Get-Item $dst).Length) bytes, hash ok"
+    if ($m.Zip) {   # a zip with the model inside: unpack it next to the download, prepare the inner file
+        $unpacked = Join-Path $root "build\models\$([IO.Path]::GetFileNameWithoutExtension($m.File))"
+        if (-not (Test-Path (Join-Path $unpacked $m.Zip))) { Expand-Archive -Force $dst $unpacked }
+        $dst = Join-Path $unpacked $m.Zip
+    }
     if ($m.Steps) {
         New-Item -ItemType Directory -Force (Split-Path $final) | Out-Null
         & $py -I (Join-Path $root 'tools\prepare_model.py') $dst $final $m.Steps

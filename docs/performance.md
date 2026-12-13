@@ -19,6 +19,8 @@ stated otherwise.
 | Sky Matte, GPU fp16 | 320×320 | ~12 ms | bench tool |
 | Style, GPU | 1280×720 | ~69 ms | bench tool |
 | Edges, GPU | short side 512 | ~30 ms | bench tool |
+| Upscale 4x, GPU fp16 | 480×270 → 1920×1080 | ~21 ms (+ ~33 ms resize and write); CPU fp32: ~1.5 s | bench tool |
+| Upscale 2x, GPU fp16 | 960×540 → 3840×2160 | ~87 ms (+ ~48 ms); CPU fp32: ~6 s | bench tool |
 | Remove, GPU | 512×512 | ~250 ms (CPU: ~1.3 s) | bench tool |
 | Object Matte HQ, GPU fp16 | 1024×1024 | ~2 s | bench tool |
 
