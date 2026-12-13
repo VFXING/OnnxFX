@@ -74,8 +74,9 @@ that contains the scaled layer (or on an adjustment layer above it).
 
 **Track Matte tracks frame by frame.** Put the box corners around the object (or both corners on one
 spot to pick what is under it) and click *Use current frame as key frame*. The first render of a frame
-tracks every frame between it and the key frame, about 3.5 frames a second on an RTX 3060 Ti, so a
-frame 10 seconds away takes about 1.5 minutes once; after that each frame is ready instantly. Moving the
+tracks every frame between it and the key frame, about 3.5 frames a second on an RTX 3060 Ti in After
+Effects and Natron (Resolve is slower, about 1.5 s a frame), so a frame 10 seconds away takes 1.5 to 7
+minutes once; after that each frame is ready instantly. Moving the
 box or the key frame starts again. The matte is 256×256 stretched over the frame, so its edges are soft.
 
 Every effect has:
