@@ -73,8 +73,8 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
               bool linearIn = false) {
     const size_t plane = (size_t)mw * mh;
     tensor.resize(plane * 3);
-    float scale[3], offset[3];  // v * scale + offset == (v - mean) / std
-    for (int c = 0; c < 3; ++c) scale[c] = 1.0f / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
+    float scale[3], offset[3];  // v * scale + offset == (v * range - mean) / std, v in 0..1
+    for (int c = 0; c < 3; ++c) scale[c] = m.inputRange / m.stdev[c], offset[c] = -m.mean[c] / m.stdev[c];
     const float sx = (float)w / mw, sy = (float)h / mh;
     parallelFor(mh, [&](int yBegin, int yEnd) {
     for (int y = yBegin; y < yEnd; ++y) {
@@ -87,8 +87,9 @@ void toTensor(RowFn rowRGBA, int w, int h, int mw, int mh, const EffectManifest&
             const int x0 = (int)fx, x1 = std::min(x0 + 1, w - 1);
             const float tx = fx - x0;
             for (int c = 0; c < 3; ++c) {
-                const float top = r0[x0 * 4 + c] * (1 - tx) + r0[x1 * 4 + c] * tx;
-                const float bot = r1[x0 * 4 + c] * (1 - tx) + r1[x1 * 4 + c] * tx;
+                const int sc = m.inputBGR ? 2 - c : c;  // source channel for tensor channel c
+                const float top = r0[x0 * 4 + sc] * (1 - tx) + r0[x1 * 4 + sc] * tx;
+                const float bot = r1[x0 * 4 + sc] * (1 - tx) + r1[x1 * 4 + sc] * tx;
                 float v = std::clamp(top * (1 - ty) + bot * ty, 0.0f, 1.0f);
                 if (linearIn) v = srgbEncode(v);
                 const size_t at = m.inputNHWC ? ((size_t)y * mw + x) * 3 + c : c * plane + (size_t)y * mw + x;
@@ -176,6 +177,11 @@ inline bool modelResult(std::vector<float>& raw, const std::vector<int64_t>& sha
     }
     chans = m.outChannels;
     raw.resize(plane * chans);
+    if (m.outScale != 1 || m.outOffset != 0)
+        parallelFor((int)raw.size(), [&](int a, int b) {
+            for (int i = a; i < b; ++i) raw[i] = raw[i] * m.outScale + m.outOffset;
+        }, 65536);
+    if (m.outputBGR && chans == 3) std::swap_ranges(raw.begin(), raw.begin() + plane, raw.begin() + 2 * plane);
     if (m.normalize == EffectManifest::Normalize::MinMax) {
         auto [mn, mx] = std::minmax_element(raw.begin(), raw.end());
         const float lo = *mn, range = std::max(*mx - lo, 1e-6f);
