@@ -11,11 +11,23 @@ each under its own licence.
 | [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf), ONNX export by [onnx-community](https://huggingface.co/onnx-community/depth-anything-v2-small) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1` | `effects/depth/*.onnx` |
 | [MODNet](https://github.com/ZHKKKe/MODNet) portrait matting, ONNX export by [Xenova](https://huggingface.co/Xenova/modnet) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1` | `effects/matte/*.onnx` |
 | [MediaPipe selfie multiclass 256x256](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter#multiclass-model) (Google), ONNX conversion by [senty-au](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX) | — | Apache-2.0 | downloaded by `scripts/get_models.ps1` | `effects/selfie/*.onnx` |
+| [Informative Drawings](https://github.com/carolineec/informative-drawings), line-art and open-sketch styles, ONNX conversions by [rocca](https://huggingface.co/rocca/informative-drawings-line-art-onnx) and [backnotprop](https://huggingface.co/backnotprop/informative-drawings-image-to-opensketch-onnx) | — | MIT | downloaded by `scripts/get_models.ps1` | `effects/lineart/*.onnx` |
+| [U²-Net](https://github.com/xuebinqin/U-2-Net) salient object detection, ONNX export by [rembg](https://github.com/danielgatis/rembg) (MIT), converted to float16 | — | Apache-2.0 | downloaded and converted by `scripts/get_models.ps1` | `effects/object/*.onnx` |
+| [DexiNed](https://github.com/xavysp/DexiNed) edge detection, ONNX export by [OpenCV Zoo](https://huggingface.co/opencv/edge_detection_dexined), converted | — | MIT | downloaded and converted by `scripts/get_models.ps1` | `effects/edges/*.onnx` |
+| Fast neural style (Mosaic, Candy, Rain Princess, Udnie, Pointillism) from the [ONNX Model Zoo](https://github.com/onnx/models/tree/main/validated/vision/style_transfer/fast_neural_style), trained with [pytorch/examples](https://github.com/pytorch/examples/tree/main/fast_neural_style) | — | BSD-3-Clause | downloaded and converted by `scripts/get_models.ps1` | `effects/style/*.onnx` |
+| [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet), ONNX export by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | — | MIT | downloaded by `scripts/get_models.ps1` (not in the release) | `effects/object_hq/*.onnx` |
 
 `scripts/setup_deps.ps1` copies the ONNX Runtime and DirectML licence texts to
-`third_party/onnxruntime/licenses/`. Any binary release of OnnxFX must include those texts, the
+`third_party/onnxruntime/licenses/`. The licence texts of the MIT and BSD models, with their copyright
+lines, are in `third_party/model-licenses/`. Any binary release of OnnxFX must include those texts, the
 OpenFX licence, and the ONNX Runtime and DirectML third-party notices from their NuGet packages.
 
 Depth Anything V2: Yang et al., *Depth Anything V2*, 2024. MODNet: Ke et al., *MODNet: Real-Time
 Trimap-Free Portrait Matting via Objective Decomposition*, AAAI 2022. Only the Small model is Apache-2.0; the
-Base, Large and Giant models are CC-BY-NC-4.0 and are not used by OnnxFX.
+Base, Large and Giant models are CC-BY-NC-4.0 and are not used by OnnxFX. Informative Drawings: Chan et
+al., *Learning to generate line drawings that convey geometry and semantics*, CVPR 2022. U²-Net: Qin et
+al., *U²-Net: Going Deeper with Nested U-Structure for Salient Object Detection*, Pattern Recognition 2020.
+DexiNed: Soria et al., *Dense Extreme Inception Network for Edge Detection*, Pattern Recognition 2023.
+Fast neural style: Johnson et al., *Perceptual Losses for Real-Time Style Transfer and Super-Resolution*,
+ECCV 2016. BiRefNet: Zheng et al., *Bilateral Reference for High-Resolution Dichotomous Image
+Segmentation*, CAAI AIR 2024.

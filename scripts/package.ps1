@@ -25,6 +25,7 @@ Copy-Item (Join-Path $root 'LICENSE') "$lic\OnnxFX-LICENSE.txt"
 Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') "$lic\THIRD_PARTY_NOTICES.md"
 Copy-Item (Join-Path $root 'third_party\openfx\LICENSE.md') "$lic\OpenFX-LICENSE.md"
 Copy-Item (Join-Path $root 'third_party\onnxruntime\licenses\*') $lic
+Copy-Item (Join-Path $root 'third_party\model-licenses\*') $lic
 
 # Every shipped effect must have its model files, or it would be skipped silently at scan time.
 & (Join-Path $root 'build\Release\manifest_test.exe') "$bundle\Contents\Resources\effects" | Tee-Object -Variable mt | Out-Null
